@@ -15,7 +15,7 @@ Files never leave your device — it's all decoded in your browser. No uploads, 
 ## Features
 
 - **Animations** — Select **3D**, then pick a model from the dropdown beside it. Its animations are listed with play/pause, a scrubber, loop, and speed controls. Toggle animations off to see the bind pose.
-- **Levels** — View the full level geometry in 3D. Can enable wireframe, lighting, and vertex colors. Fly around with WASD/QE, orbit/pan/zoom with the mouse, double-click to focus.
+- **Levels** — View the full level geometry in 3D, with placed objects (characters, enemies, props) sitting where they belong in the level. Can enable wireframe, lighting, vertex colors, and placements. Search the placed-objects list and click one to focus on it. Fly around with WASD/QE, orbit/pan/zoom with the mouse, double-click to focus.
 - **Textures** — Browse and search every texture, click for a big preview, and download textures as PNGs. Textures are flipped upright for you (A2M stores them upside down) — you can also unflip them vertically if you like.
 - **Level records** — Browse every record inside a level's `.ghr` file by class, with strings, hex preview, and payload download.
 

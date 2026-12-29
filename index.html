@@ -330,6 +330,38 @@
     border:1px solid var(--line); background:var(--bg2); font-size:14px;
   }
   .anim-hint{color:var(--faint); font-size:13px}
+
+  /* ---------- placed objects panel (3D static level view) ---------- */
+  .placements-panel{
+    margin-top:14px; border:1px solid var(--line-soft); border-radius:12px;
+    padding:12px; background:rgba(20,27,40,.45);
+  }
+  .placements-head{
+    display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-bottom:10px;
+  }
+  .placements-head h3{margin:0; font-size:14px; letter-spacing:.06em}
+  .placements-count{color:var(--faint); font-size:12.5px; font-family:var(--mono)}
+  .placements-search{flex:1 1 200px; margin-left:auto}
+  .placements-list{
+    display:grid; gap:6px; max-height:320px; overflow-y:auto;
+    grid-template-columns:repeat(auto-fill,minmax(248px,1fr));
+  }
+  .placement-btn{
+    text-align:left; background:var(--panel); border:1px solid var(--line-soft);
+    border-radius:9px; padding:8px 11px; min-height:44px; min-width:0;
+  }
+  .placement-btn:hover{border-color:var(--accent-dim)}
+  .placement-btn.selected{border-color:var(--accent)}
+  .placement-btn .pname{
+    display:block; font-weight:650; font-size:13.5px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .placement-btn.selected .pname{color:var(--accent)}
+  .placement-btn .pmeta{
+    display:block; color:var(--faint); font-size:12px; font-family:var(--mono);
+    margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .placements-empty{color:var(--dim); font-size:13px; padding:10px 2px}
   .toggle-btn:disabled, .anim-bar button:disabled,
   .anim-bar select:disabled, .anim-bar input:disabled{
     opacity:.45; cursor:not-allowed;
@@ -400,6 +432,8 @@
       <button class="toggle-btn" id="wireToggle" type="button" aria-pressed="false" hidden>Wireframe</button>
       <button class="toggle-btn" id="vcToggle" type="button" aria-pressed="true" hidden>Vertex colors</button>
       <button class="toggle-btn" id="lightToggle" type="button" aria-pressed="true" hidden>Lighting</button>
+      <button class="toggle-btn" id="placementsToggle" type="button" aria-pressed="true" hidden
+        title="Show placed objects (enemies, props, pickups) decoded from DT_DYN_PROP_CONTAINER in the static level view">Placements</button>
       <button class="toggle-btn" id="animToggle" type="button" aria-pressed="true" hidden>Animations</button>
       <button class="btn" id="frameBtn" type="button" hidden>Frame all</button>
       <input class="search" id="search" type="search" placeholder="Search…" aria-label="Search">
@@ -435,7 +469,12 @@
       light (turn it off for the flat, unlit look). Fly around with <b>WASD</b> / <b>Q</b><b>E</b>
       (Shift = fast, Alt = slow), double-click a point to focus it, and press <b>F</b> to frame
       everything again — the <b>? Controls</b> button in the 3D view lists the rest.
-      Object placements are not applied yet.
+      Placed objects are decoded too: in the static level view, enemies, props and
+      pickups from <span style="font-family:var(--mono);font-size:12.5px">DT_DYN_PROP_CONTAINER</span>
+      render in bind pose where the game places them (the <b>Placements</b> toggle
+      hides them), and the <b>Placed objects</b> list below the view searches them
+      by script/model and click-focuses the camera. A model's animation list comes
+      from its placed-object descriptors when it is placed in the level.
     </div>
   </main>
 </div>
@@ -677,7 +716,8 @@ function recordLabel(classId, payload){
         if(s) return s;
       }
     }
-    if((classId===91 || classId===79 || classId===73) && payload.length >= 10){
+    if((classId===91 || classId===79 || classId===73 ||
+        classId===44 || classId===103) && payload.length >= 10){
       var n = payload[8];
       if(n>0 && 9+n <= payload.length){
         s = "";
@@ -1370,6 +1410,458 @@ function poseModelPositions(model, anim, t){
 /* ANIMATION-DECODER-END */
 
 /* =====================================================================
+   Placement decoder — JS port of placements.py (verified against all
+   42 Scaler + Unmasked levels: every class-31 container parses to
+   exact EOF, 8,620 placed objects, 6,395 placed models).
+   Placements live in the level's DT_DYN_PROP_CONTAINER record
+   (class 31): a DTStreamable property stream
+     container := { s32 class_id, object }* s32 0
+   where each object is its registered DTProperty values in
+   constructor-registration order, big-endian, no names/tags.
+   Every top-level object is a DTGlo (class 32): one placed game
+   object with POS + LOOK_AT/LOOK_UP/LOOK_RIGHT unit basis, a
+   GLO_FILE_ID referencing its script record (class 39/69) by
+   instance_id, and an OBJECT_DESCRIPTORS nested container.
+   Each descriptor's PUID is the instance_id of a resource record in
+   the same .ghr (class 3 -> model 91, 75 -> animation 79, 11 -> 44,
+   85 -> 73, 101 -> 103; 7/88 are sound events with PUID -1);
+   REFPUID is another descriptor's PUID in the same Glo (e.g. an
+   animation descriptor pointing at its model descriptor).
+   World transform: POS + x·SCALE.x·LOOK_RIGHT + y·SCALE.y·LOOK_UP
+   + z·SCALE.z·LOOK_AT.
+   Schemas were extracted from both games' engine ELFs
+   (schemas-unmasked.json / schemas-scaler.json); the placement-
+   relevant property lists are identical in Scaler and Unmasked, so
+   both GHR version words map to the same table below — the version
+   is still threaded through so a future divergence has a seam.
+   Classes 94/95 "magic presets" are NOT transforms: UID + MAGIC_SIZE
+   + an opaque script-defined blob (parseMagicPresetRecord).
+   ===================================================================== */
+/* PLACEMENT-DECODER-BEGIN */
+
+var PLACEMENT_DESCRIPTOR_SCHEMAS = {
+  2:  [["PUID","s32"],["REFPUID","s32"]],
+  3:  [["PUID","s32"],["REFPUID","s32"],["SCALE","vec3"],
+       ["INSTANCE_FLAG","s32"]],
+  6:  [["PUID","s32"],["REFPUID","s32"],["LIGHT_TYPE","s32"],
+       ["COLOR","vec4"],["FLAGS","u32"],["RADIUS","f32"],
+       ["CONE_ANGLE","f32"],["LIGHT_POS","vec3"],["LIGHT_AT","vec3"],
+       ["LIGHT_UP","vec3"],["LIGHT_RIGHT","vec3"]],
+  7:  [["PUID","s32"],["REFPUID","s32"],["INDEX","s32"]],
+  8:  [["PUID","s32"],["REFPUID","s32"]],
+  11: [["PUID","s32"],["REFPUID","s32"],["TEXTURE_FILE_NAME","string"]],
+  12: [["PUID","s32"],["REFPUID","s32"],["POS","vec3"],["LOOK_AT","vec3"],
+       ["LOOK_UP","vec3"],["LOOK_RIGHT","vec3"]],
+  48: [["PUID","s32"],["REFPUID","s32"]],
+  51: [["PUID","s32"],["REFPUID","s32"],["POS","vec3"],["LOOK_AT","vec3"],
+       ["LOOK_UP","vec3"],["LOOK_RIGHT","vec3"]],
+  55: [["PUID","s32"],["REFPUID","s32"]],
+  75: [["PUID","s32"],["REFPUID","s32"],["SOUND_EVENT_IDS","s32_array"]],
+  77: [["PUID","s32"],["REFPUID","s32"]],
+  85: [["PUID","s32"],["REFPUID","s32"]],
+  88: [["PUID","s32"],["REFPUID","s32"],["SoundEventID","u32"]],
+  101:[["PUID","s32"],["REFPUID","s32"],["LOCAL_ANIM_INDEX","u32"]]
+};
+var PLACEMENT_GLO_SCHEMA = [
+  ["UID","u32"],["GLO_FILE_ID","u32"],["GLO_ENABLE_BIT_POS","u32"],
+  ["POS","vec3"],["LOOK_AT","vec3"],["LOOK_UP","vec3"],["LOOK_RIGHT","vec3"],
+  ["OBJECT_FLAGS","u32"],["SHADOWS_FLAGS","u32"],
+  ["OBJECT_DESCRIPTORS","streamable"],["MAGIC_SIZE","u32"],
+  ["MAGIC_DATA","streamable"]
+];
+var PLACEMENT_PRESET_SCHEMA = [
+  ["UID","u32"],["MAGIC_SIZE","u32"],["MAGIC_DATA","streamable"]
+];
+/* GHR version word -> schema set. 25719 = Scaler, 25923 = Unmasked;
+   identical tables (see header), unknown versions fall back to the
+   same set and rely on exact-EOF validation to reject mismatches. */
+function placementSchemasForVersion(version){
+  var set = {
+    descriptors: PLACEMENT_DESCRIPTOR_SCHEMAS,
+    glo: PLACEMENT_GLO_SCHEMA,
+    preset: PLACEMENT_PRESET_SCHEMA
+  };
+  if(version === 25719 || version === 25923) return set;
+  return set;
+}
+
+function PlacementReader(payload){
+  this.d = payload;
+  this.dv = new DataView(payload.buffer, payload.byteOffset,
+                         payload.byteLength);
+  this.p = 0;
+}
+PlacementReader.prototype.remaining = function(){
+  return this.d.length - this.p;
+};
+PlacementReader.prototype.ensure = function(n){
+  if(n < 0 || this.p + n > this.d.length)
+    throw new Error("placement read past end at " + this.p);
+};
+PlacementReader.prototype.i32 = function(){
+  this.ensure(4); var v = this.dv.getInt32(this.p); this.p += 4; return v;
+};
+PlacementReader.prototype.u32 = function(){
+  this.ensure(4); var v = this.dv.getUint32(this.p); this.p += 4; return v;
+};
+PlacementReader.prototype.f32 = function(){
+  this.ensure(4); var v = this.dv.getFloat32(this.p); this.p += 4; return v;
+};
+PlacementReader.prototype.bytes = function(n){
+  this.ensure(n);
+  var v = this.d.subarray(this.p, this.p + n);
+  this.p += n;
+  return v;
+};
+PlacementReader.prototype.string = function(){
+  var n = this.i32(), raw = this.bytes(n), s = "";
+  for(var i=0;i<raw.length && raw[i] !== 0;i++)
+    s += String.fromCharCode(raw[i]);
+  return s;
+};
+
+function readPlacementProperty(r, name, type, schemas, depth){
+  var i, n, out;
+  switch(type){
+    case "u32": return r.u32();
+    case "s32": case "link": return r.i32();
+    case "f32": return r.f32();
+    case "vec3": return [r.f32(), r.f32(), r.f32()];
+    case "vec4": return [r.f32(), r.f32(), r.f32(), r.f32()];
+    case "string": return r.string();
+    case "s32_array": case "f32_array":
+      n = r.i32();
+      if(n < 0 || n * 4 > r.remaining())
+        throw new Error("placement array count " + n + " at " + r.p);
+      out = [];
+      for(i=0;i<n;i++) out.push(type === "s32_array" ? r.i32() : r.f32());
+      return out;
+    case "string_array":
+      n = r.i32();
+      if(n < 0 || n > r.remaining())
+        throw new Error("placement string array count " + n + " at " + r.p);
+      out = [];
+      for(i=0;i<n;i++) out.push(r.string());
+      return out;
+    case "databloc": case "databloc_ptr":
+      return r.bytes(r.i32());
+    case "streamable":
+      if(name === "OBJECT_DESCRIPTORS")
+        return readPlacementContainer(r, schemas, depth + 1);
+      /* DTMagicData: s32 size + opaque script-defined bytes. */
+      return r.bytes(r.i32());
+    default:
+      throw new Error("unknown placement property type " + type);
+  }
+}
+
+function readPlacementObject(r, classId, schemas, depth){
+  var schema;
+  if(classId === 32) schema = schemas.glo;
+  else if(schemas.descriptors[classId])
+    schema = [["UID","u32"]].concat(schemas.descriptors[classId]);
+  else
+    throw new Error("no placement schema for class " + classId +
+                    " at offset " + r.p);
+  var obj = {classId: classId};
+  schema.forEach(function(pair){
+    obj[pair[0]] = readPlacementProperty(r, pair[0], pair[1], schemas, depth);
+  });
+  return obj;
+}
+
+function readPlacementContainer(r, schemas, depth){
+  if(depth > 8) throw new Error("placement container nested too deep");
+  var out = [];
+  for(;;){
+    var classId = r.i32();
+    if(classId === 0) return out;
+    out.push(readPlacementObject(r, classId, schemas, depth));
+  }
+}
+
+/* Parse a class-31 payload; must consume it exactly. */
+function parseDynPropContainer(payload, version){
+  var r = new PlacementReader(payload);
+  var objs = readPlacementContainer(r, placementSchemasForVersion(version), 0);
+  if(r.p !== payload.length)
+    throw new Error("dyn prop container: consumed " + r.p + " of " +
+                    payload.length + " bytes");
+  return objs;
+}
+
+/* Class 94/95 magic preset: UID + MAGIC_SIZE + script-defined blob.
+   Not a transform — scripts interpret the blob at runtime. */
+function parseMagicPresetRecord(payload, version){
+  var schemas = placementSchemasForVersion(version);
+  var r = new PlacementReader(payload), obj = {};
+  schemas.preset.forEach(function(pair){
+    obj[pair[0]] = readPlacementProperty(r, pair[0], pair[1], schemas, 0);
+  });
+  if(r.p !== payload.length)
+    throw new Error("magic preset: consumed " + r.p + " of " +
+                    payload.length + " bytes");
+  return {uid: obj.UID, magicSize: obj.MAGIC_SIZE, blob: obj.MAGIC_DATA};
+}
+
+function placementBaseName(label){
+  return (label || "").split(/[\\\/]/).pop() || "";
+}
+
+/* All placed objects in a level, references resolved against records
+   from the same source .ghr (instance_ids are per-file). Cached on
+   the level; ingest invalidates the cache when more records land.
+   Never throws: a decode failure comes back as .error so the static
+   level still renders. */
+function resolveLevelPlacements(level){
+  if(level._placements) return level._placements;
+  var result = {
+    placements: [], error: null, containers: 0,
+    stats: {glos:0, descriptors:0, placedModels:0, withModel:0,
+            withoutModel:0, originWithoutModel:0, scriptResolved:0,
+            unresolvedModels:0}
+  };
+  try{
+    var byPath = new Map();
+    level.records.forEach(function(rec){
+      if(!byPath.has(rec.path)) byPath.set(rec.path, new Map());
+      byPath.get(rec.path).set(rec.instanceId, rec);
+    });
+    var containers = level.records.filter(function(r){
+      return r.classId === 31;
+    });
+    result.containers = containers.length;
+    containers.forEach(function(container){
+      var byInstance = byPath.get(container.path) || new Map();
+      var objs = parseDynPropContainer(container.payload, container.version);
+      objs.forEach(function(obj){
+        if(obj.classId !== 32)
+          throw new Error("top-level container object class " + obj.classId +
+                          ", expected DTGlo (32)");
+        var scriptRec = byInstance.get(obj.GLO_FILE_ID | 0) || null;
+        var descriptors = obj.OBJECT_DESCRIPTORS.map(function(d){
+          var resource = (d.PUID === -1 || d.PUID === undefined)
+            ? null : (byInstance.get(d.PUID) || null);
+          return {
+            classId: d.classId, uid: d.UID,
+            puid: d.PUID, refpuid: d.REFPUID,
+            scale: d.SCALE || null,
+            instanceFlag: d.INSTANCE_FLAG,
+            props: d, resourceRec: resource
+          };
+        });
+        var models = descriptors.filter(function(d){
+          return d.classId === 3;
+        }).map(function(d){
+          return {
+            descriptor: d,
+            rec: (d.resourceRec && d.resourceRec.classId === 91)
+              ? d.resourceRec : null,
+            scale: d.scale || [1,1,1]
+          };
+        });
+        var p = {
+          uid: obj.UID, fileId: obj.GLO_FILE_ID,
+          enableBitPos: obj.GLO_ENABLE_BIT_POS,
+          position: obj.POS, lookAt: obj.LOOK_AT, lookUp: obj.LOOK_UP,
+          lookRight: obj.LOOK_RIGHT,
+          objectFlags: obj.OBJECT_FLAGS, shadowsFlags: obj.SHADOWS_FLAGS,
+          magicSize: obj.MAGIC_SIZE, magicData: obj.MAGIC_DATA,
+          descriptors: descriptors, models: models,
+          scriptRec: scriptRec,
+          scriptLabel: scriptRec ? (scriptRec.label || "") : "",
+          sourcePath: container.path
+        };
+        result.placements.push(p);
+        var s = result.stats;
+        s.glos++;
+        s.descriptors += descriptors.length;
+        s.placedModels += models.length;
+        if(models.length) s.withModel++; else s.withoutModel++;
+        if(!models.length && p.position[0] === 0 &&
+           p.position[1] === 0 && p.position[2] === 0)
+          s.originWithoutModel++;
+        if(scriptRec && (scriptRec.classId === 39 ||
+                         scriptRec.classId === 69))
+          s.scriptResolved++;
+        models.forEach(function(m){ if(!m.rec) s.unresolvedModels++; });
+      });
+    });
+  }catch(err){
+    result.placements = [];
+    result.error = err.message;
+  }
+  level._placements = result;
+  return result;
+}
+
+function placementModelNames(p){
+  return p.models.map(function(m){
+    return m.rec ? placementBaseName(m.rec.label)
+                 : "model #" + m.descriptor.puid;
+  });
+}
+function placementDisplayName(p){
+  if(p.scriptLabel) return p.scriptLabel;
+  var names = placementModelNames(p);
+  if(names.length) return names[0];
+  return "Object 0x" + (p.uid >>> 0).toString(16);
+}
+
+/* Model-local point -> world (see transform in the header). */
+function transformPlacementPoint(p, point, scale){
+  var s = scale || [1,1,1];
+  return [0,1,2].map(function(i){
+    return p.position[i]
+      + point[0] * s[0] * p.lookRight[i]
+      + point[1] * s[1] * p.lookUp[i]
+      + point[2] * s[2] * p.lookAt[i];
+  });
+}
+
+/* Bind-pose world-space meshes for every placed model, tagged
+   placement:true so the scene builder batches them into their own
+   texture groups (the Placements toggle then just skips those
+   groups at draw/pick time). Decoded model geometry is reused per
+   record (rec._geom); only positions/normals are transformed per
+   placement, uv/color/triangles are shared read-only. Objects with
+   no model descriptor (managers, sound-only, spawn points — many
+   at the origin) produce no meshes and are only counted in stats.
+   Cached on the level alongside the placements. */
+function placedMeshesForLevel(level){
+  if(level._placedMeshes) return level._placedMeshes;
+  var data = resolveLevelPlacements(level);
+  var out = {meshes: [], modelsRendered: 0, modelsSkipped: 0,
+             meshesSkipped: 0};
+  data.placements.forEach(function(p){
+    p.models.forEach(function(m){
+      if(!m.rec){ out.modelsSkipped++; return; }
+      var geom;
+      try{
+        if(!m.rec._geom)
+          m.rec._geom = decodeGeometryRecord(m.rec.classId, m.rec.payload);
+        geom = m.rec._geom;
+      }catch(err){
+        out.modelsSkipped++;
+        return;
+      }
+      var rendered = false;
+      geom.meshes.forEach(function(mesh){
+        if(!mesh.triangles.length){ out.meshesSkipped++; return; }
+        var pos = new Float32Array(mesh.pos.length);
+        var i;
+        for(i=0;i<mesh.vertexCount;i++){
+          var w = transformPlacementPoint(p,
+            [mesh.pos[i*3], mesh.pos[i*3+1], mesh.pos[i*3+2]], m.scale);
+          pos[i*3] = w[0]; pos[i*3+1] = w[1]; pos[i*3+2] = w[2];
+        }
+        var normal = null;
+        if(mesh.normal){
+          normal = new Float32Array(mesh.normal.length);
+          var inv = [m.scale[0] ? 1/m.scale[0] : 0,
+                     m.scale[1] ? 1/m.scale[1] : 0,
+                     m.scale[2] ? 1/m.scale[2] : 0];
+          for(i=0;i<mesh.vertexCount;i++){
+            var nx = mesh.normal[i*3] * inv[0];
+            var ny = mesh.normal[i*3+1] * inv[1];
+            var nz = mesh.normal[i*3+2] * inv[2];
+            normal[i*3]   = nx*p.lookRight[0] + ny*p.lookUp[0] +
+                            nz*p.lookAt[0];
+            normal[i*3+1] = nx*p.lookRight[1] + ny*p.lookUp[1] +
+                            nz*p.lookAt[1];
+            normal[i*3+2] = nx*p.lookRight[2] + ny*p.lookUp[2] +
+                            nz*p.lookAt[2];
+          }
+        }
+        var clone = {};
+        Object.keys(mesh).forEach(function(k){ clone[k] = mesh[k]; });
+        clone.pos = pos;
+        clone.normal = normal;
+        clone.placement = true;
+        clone.weights = null; clone.bones = null;
+        clone.jointIndices = null; clone.skinSurface = false;
+        out.meshes.push(clone);
+        rendered = true;
+      });
+      if(rendered) out.modelsRendered++; else out.modelsSkipped++;
+    });
+  });
+  level._placedMeshes = out;
+  return out;
+}
+
+/* Bind-pose bounds of a decoded model (cached on the geometry). */
+function modelBounds(geom){
+  if(geom._bounds) return geom._bounds;
+  var min = [Infinity,Infinity,Infinity],
+      max = [-Infinity,-Infinity,-Infinity];
+  geom.meshes.forEach(function(m){
+    for(var i=0;i<m.vertexCount;i++)
+      for(var a=0;a<3;a++){
+        var v = m.pos[i*3+a];
+        if(v < min[a]) min[a] = v;
+        if(v > max[a]) max[a] = v;
+      }
+  });
+  if(!isFinite(min[0])){ min = [-1,-1,-1]; max = [1,1,1]; }
+  var center = [(min[0]+max[0])/2, (min[1]+max[1])/2, (min[2]+max[2])/2];
+  var radius = Math.max(0.5, Math.hypot(max[0]-min[0], max[1]-min[1],
+                                        max[2]-min[2]) / 2);
+  geom._bounds = {min:min, max:max, center:center, radius:radius};
+  return geom._bounds;
+}
+
+/* Camera focus target/radius for a placed object: union of its
+   models' transformed bind-pose bounds, or just POS for model-less
+   objects. */
+function placementFocus(p){
+  var target = null, radius = 2;
+  p.models.forEach(function(m){
+    if(!m.rec) return;
+    try{
+      if(!m.rec._geom)
+        m.rec._geom = decodeGeometryRecord(m.rec.classId, m.rec.payload);
+    }catch(err){ return; }
+    var b = modelBounds(m.rec._geom);
+    var center = transformPlacementPoint(p, b.center, m.scale);
+    var r = b.radius * Math.max(Math.abs(m.scale[0]),
+                                Math.abs(m.scale[1]),
+                                Math.abs(m.scale[2]), 0.001);
+    if(!target){ target = center; radius = r; }
+    else {
+      var d = Math.hypot(center[0]-target[0], center[1]-target[1],
+                         center[2]-target[2]);
+      radius = Math.max(radius, d + r);
+    }
+  });
+  return {target: target || p.position.slice(),
+          radius: Math.max(0.5, radius)};
+}
+
+/* Exact animation set for a model from placed-object descriptors:
+   class-75 descriptors whose REFPUID points at a class-3 descriptor
+   for this model, unioned over every placement of it. Returns a Set
+   of class-79 instance_ids (empty when the model is not placed). */
+function exactAnimInstanceIds(level, modelRec){
+  var ids = new Set();
+  if(!level || !modelRec) return ids;
+  resolveLevelPlacements(level).placements.forEach(function(p){
+    var modelPuids = new Set();
+    p.descriptors.forEach(function(d){
+      if(d.classId === 3 && d.puid === modelRec.instanceId)
+        modelPuids.add(d.puid);
+    });
+    if(!modelPuids.size) return;
+    p.descriptors.forEach(function(d){
+      if(d.classId === 75 && modelPuids.has(d.refpuid) && d.puid !== -1)
+        ids.add(d.puid);
+    });
+  });
+  return ids;
+}
+/* PLACEMENT-DECODER-END */
+
+/* =====================================================================
    App state + file loading
    ===================================================================== */
 
@@ -1398,7 +1890,11 @@ var state = {
   animPlaying: false,
   animLoop: true,
   animSpeed: 1,
-  animUnmatched: 0         /* level anims whose model isn't in the level */
+  animUnmatched: 0,        /* level anims whose model isn't in the level */
+  animSource: "",          /* "placements" (exact) | "owner" (path match) */
+  placements3d: true,      /* placed objects in static level view */
+  placementSearch: "",
+  selectedPlacementUid: null
 };
 
 var $ = function(id){ return document.getElementById(id); };
@@ -1465,6 +1961,8 @@ function ingestFile(file, path){
     } else {
       var ghr = parseGHR(buf);
       level.versions.add(ghr.version);
+      level._placements = null;    /* more records: re-resolve placements */
+      level._placedMeshes = null;
       ghr.records.forEach(function(r){
         r.sourceFile = file.name; r.path = path; r.level = level.name;
         r.version = ghr.version;
@@ -1581,6 +2079,10 @@ function closeFolderFiles(){
   state.animLoop = true;
   state.animSpeed = 1;
   state.animUnmatched = 0;
+  state.animSource = "";
+  state.placements3d = true;
+  state.placementSearch = "";
+  state.selectedPlacementUid = null;
   $("animSpeed").value = "1";
   $("animBar").hidden = true;
   $("animToggle").hidden = true;
@@ -1734,6 +2236,8 @@ function renderSidebar(){
       state.selected = btn.getAttribute("data-level");
       state.classFilter = "";
       state.modelRec = null;
+      state.placementSearch = "";
+      state.selectedPlacementUid = null;
       closeDetail();
       renderAll();
     });
@@ -1772,6 +2276,7 @@ function renderContent(){
   $("wireToggle").hidden = !is3d;
   $("vcToggle").hidden = !is3d;
   $("lightToggle").hidden = !is3d;
+  $("placementsToggle").hidden = !is3d;
   $("animToggle").hidden = !is3d;
   $("animBar").hidden = !is3d;
   $("frameBtn").hidden = !is3d;
@@ -1984,6 +2489,7 @@ function update3dToggles(){
   $("wireToggle").setAttribute("aria-pressed", state.wireframe3d ? "true" : "false");
   $("vcToggle").setAttribute("aria-pressed", state.vertexColors3d ? "true" : "false");
   $("lightToggle").setAttribute("aria-pressed", state.lighting3d ? "true" : "false");
+  $("placementsToggle").setAttribute("aria-pressed", state.placements3d ? "true" : "false");
   $("animToggle").setAttribute("aria-pressed", state.animations3d ? "true" : "false");
   $("animLoopToggle").setAttribute("aria-pressed", state.animLoop ? "true" : "false");
 }
@@ -1998,6 +2504,9 @@ $("vcToggle").addEventListener("click", function(){
 });
 $("lightToggle").addEventListener("click", function(){
   state.lighting3d = !state.lighting3d; update3dToggles(); draw3d();
+});
+$("placementsToggle").addEventListener("click", function(){
+  state.placements3d = !state.placements3d; update3dToggles(); draw3d();
 });
 $("frameBtn").addEventListener("click", function(){ frameAll3d(); });
 $("modelPicker").addEventListener("change", function(e){
@@ -2120,18 +2629,22 @@ function poseScene3d(model, anim, t){
   });
 }
 
-/* Build the animation list for the selected model (same-level
-   class-79 records whose path owner matches the model's, deduped by
-   path — the engine dedupes duplicates the same way), auto-select
-   idle/walk/first on model change, and start playback. Called from
-   render3d after the scene is built; also handles the static-level
-   and no-geometry cases by disabling the controls. */
+/* Build the animation list for the selected model. Preferred source
+   is exact: the class-75 animation descriptors on placed objects
+   carrying this model (REFPUID -> its class-3 descriptor). When the
+   model is not placed in this level, fall back to same-level
+   class-79 records whose path owner matches the model's. Either
+   way the list is deduped by path — the engine dedupes duplicates
+   the same way. Auto-selects idle/walk/first on model change and
+   starts playback. Called from render3d after the scene is built;
+   also handles the static-level and no-geometry cases by disabling
+   the controls. */
 function setupAnimations(level){
   stopAnimLoop();
   state.animUnmatched = 0;
   if(!level || !view3d || !view3d.scene){
     state.animList = []; state.animRec = null; state.animModelRec = null;
-    state.animPlaying = false;
+    state.animPlaying = false; state.animSource = "";
     refreshAnimControls();
     return;
   }
@@ -2156,13 +2669,24 @@ function setupAnimations(level){
 
   if(!state.modelRec){
     state.animList = []; state.animRec = null; state.animModelRec = null;
-    state.animPlaying = false;
+    state.animPlaying = false; state.animSource = "";
     refreshAnimControls();
     return;
   }
-  var owner = animOwner(state.modelRec.label);
+  var exactIds = exactAnimInstanceIds(level, state.modelRec);
   var list = [];
-  byPath.forEach(function(e){ if(owner && e.owner === owner) list.push(e); });
+  if(exactIds.size){
+    byPath.forEach(function(e){
+      if(exactIds.has(e.rec.instanceId)) list.push(e);
+    });
+  }
+  if(list.length){
+    state.animSource = "placements";
+  } else {
+    state.animSource = "owner";
+    var owner = animOwner(state.modelRec.label);
+    byPath.forEach(function(e){ if(owner && e.owner === owner) list.push(e); });
+  }
   list.sort(function(a, b){
     return a.header.name.localeCompare(b.header.name, undefined,
       {numeric:true, sensitivity:"base"}) ||
@@ -2228,6 +2752,9 @@ function refreshAnimControls(){
   $("animScrub").disabled = !playable;
   $("animLoopToggle").disabled = !(isModel && hasAnim && on);
   $("animSpeed").disabled = !(isModel && hasAnim && on);
+  var sourceNote = state.animSource === "placements"
+    ? " (exact set from placed-object descriptors)"
+    : state.animSource === "owner" ? " (matched by source path)" : "";
   $("animHint").textContent = !isModel
     ? (state.modelRec ? "3D view unavailable."
                       : "Select a model above to play its animations.")
@@ -2236,9 +2763,11 @@ function refreshAnimControls(){
       : !on
         ? fmtNum(state.animList.length) + " animation" +
           (state.animList.length === 1 ? "" : "s") +
-          " for this model — toggle Animations on to play."
+          " for this model" + sourceNote +
+          " — toggle Animations on to play."
         : fmtNum(state.animList.length) + " animation" +
-          (state.animList.length === 1 ? "" : "s") + " for this model.";
+          (state.animList.length === 1 ? "" : "s") +
+          " for this model" + sourceNote + ".";
   refreshAnimTimeUI();
 }
 
@@ -2305,6 +2834,7 @@ function render3d(){
   if(!level){
     destroy3d();
     setupAnimations(null);
+    $("placementsToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>3D</b> — pick a level to render its geometry.";
     content.innerHTML = '<div class="no-results">Pick a level on the left to see it in 3D.</div>';
     return;
@@ -2333,6 +2863,7 @@ function render3d(){
   if(!statics.length && !models.length){
     destroy3d();
     setupAnimations(null);
+    $("placementsToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — no 3D geometry records loaded.";
     content.innerHTML = '<div class="no-results">This level has no STATIC_3D_OBJECT_INST or EF_3DOBJ_RES records — load its .ghr file to render it in 3D.</div>';
     return;
@@ -2346,6 +2877,7 @@ function render3d(){
   }catch(err){
     destroy3d();
     setupAnimations(null);
+    $("placementsToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — geometry decode failed.";
     content.innerHTML = '<div class="no-results">Could not decode this geometry: ' +
       esc(err.message) + "</div>";
@@ -2374,7 +2906,15 @@ function render3d(){
         "</dl></div>" +
       '<div class="view3d-focus-hint" aria-hidden="true">Click view to focus — WASD to fly</div>' +
       "</div>" +
-      '<p class="view3d-note" id="view3dNote"></p>';
+      '<p class="view3d-note" id="view3dNote"></p>' +
+      '<section class="placements-panel" id="placementsPanel" hidden>' +
+        '<div class="placements-head"><h3>Placed objects</h3>' +
+        '<span class="placements-count" id="placementsCount"></span>' +
+        '<input class="search placements-search" id="placementsSearch" type="search" ' +
+          'placeholder="Search script or model…" aria-label="Search placed objects">' +
+        "</div>" +
+        '<div class="placements-list" id="placementsList"></div>' +
+      "</section>";
     if(!init3d($("glCanvas"))){
       setupAnimations(null);
       $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — WebGL unavailable.";
@@ -2384,9 +2924,20 @@ function render3d(){
       return;
     }
     attachControlsHelp();
+    attachPlacementsPanel();
   }
   view3d.models = models;
-  buildScene3d(level, geom.meshes, !!state.modelRec);
+  var placementsData = resolveLevelPlacements(level);
+  view3d.level = level;
+  view3d.placementsData = placementsData;
+  $("placementsToggle").disabled = !!state.modelRec;
+  var sceneMeshes = geom.meshes;
+  var placed = null;
+  if(!state.modelRec){
+    placed = placedMeshesForLevel(level);
+    sceneMeshes = geom.meshes.concat(placed.meshes);
+  }
+  buildScene3d(level, sceneMeshes, !!state.modelRec);
   frame3d(view3d.scene.robustBox);   /* bind-pose bounds */
   setupAnimations(level);
 
@@ -2396,7 +2947,13 @@ function render3d(){
       (geom.lodCount > 1 ? " (LOD 0 of " + geom.lodCount + ")" : "") +
       " · " + fmtNum(state.animList.length) + " animation" +
       (state.animList.length === 1 ? "" : "s")
-    : "static level geometry";
+    : "static level geometry" +
+      (placementsData.stats.glos
+        ? " · " + fmtNum(placementsData.stats.glos) + " placed object" +
+          (placementsData.stats.glos === 1 ? "" : "s") + " · " +
+          fmtNum(placementsData.stats.placedModels) + " placed model" +
+          (placementsData.stats.placedModels === 1 ? "" : "s")
+        : "");
   $("scopeLine").innerHTML =
     "<b>" + esc(level.name) + "</b> — " + what + " · " +
     fmtNum(s.meshes) + " meshes · " + fmtNum(s.verts) + " vertices · " +
@@ -2419,7 +2976,130 @@ function render3d(){
     notes.push(fmtNum(state.animUnmatched) + " animation" +
       (state.animUnmatched === 1 ? "" : "s") +
       " in this level belong to models that aren't in this level — not listed.");
+  if(!state.modelRec){
+    if(placementsData.error)
+      notes.push('<span class="warn">Placements could not be decoded: ' +
+        esc(placementsData.error) + "</span>");
+    else if(!placementsData.containers)
+      notes.push("No DT_DYN_PROP_CONTAINER record in this level — " +
+        "no placed objects to show.");
+    else if(placementsData.stats.glos){
+      notes.push("Placed models render in bind pose at their decoded " +
+        "position/orientation (" + fmtNum(s.placementMeshes) + " meshes, " +
+        fmtNum(s.placementTris) + " triangles); " +
+        fmtNum(placementsData.stats.withoutModel) +
+        " placed object" +
+        (placementsData.stats.withoutModel === 1 ? " has" : "s have") +
+        " no model (managers, sound, spawn points) and " +
+        (placementsData.stats.withoutModel === 1 ? "is" : "are") +
+        " listed below but not rendered.");
+      if(placed && placed.modelsSkipped)
+        notes.push(fmtNum(placed.modelsSkipped) + " placed model" +
+          (placed.modelsSkipped === 1 ? "" : "s") +
+          " could not be rendered (missing or undecodable model record).");
+    }
+  }
   $("view3dNote").innerHTML = notes.join(" ");
+  updatePlacementsPanel();
+  draw3d();
+}
+
+/* ---------- placed objects panel ---------- */
+
+var PLACEMENT_LIST_CAP = 200;
+
+function attachPlacementsPanel(){
+  var search = $("placementsSearch"), list = $("placementsList");
+  if(!search || !list) return;
+  search.addEventListener("input", function(e){
+    state.placementSearch = e.target.value;
+    updatePlacementsPanel();
+  });
+  list.addEventListener("click", function(e){
+    var btn = e.target;
+    while(btn && !(btn.getAttribute && btn.getAttribute("data-placement")))
+      btn = btn.parentNode;
+    if(!btn || !view3d || !view3d.placementsData) return;
+    var p = view3d.placementsData.placements[
+      Number(btn.getAttribute("data-placement"))];
+    if(p) focusPlacement(p);
+  });
+}
+
+function updatePlacementsPanel(){
+  var panel = $("placementsPanel");
+  if(!panel) return;
+  var data = view3d && view3d.placementsData;
+  if(!data || state.modelRec || !data.placements.length){
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  var search = $("placementsSearch");
+  if(search && search.value !== state.placementSearch)
+    search.value = state.placementSearch;
+  var q = state.placementSearch.trim().toLowerCase();
+  var matches = [];
+  data.placements.forEach(function(p, i){
+    if(q){
+      var hay = (p.scriptLabel + " " + placementModelNames(p).join(" ") +
+        " 0x" + (p.uid >>> 0).toString(16)).toLowerCase();
+      if(hay.indexOf(q) < 0) return;
+    }
+    matches.push(i);
+  });
+  /* Model-bearing objects first (they're what's visible), then name. */
+  matches.sort(function(a, b){
+    var pa = data.placements[a], pb = data.placements[b];
+    var ma = pa.models.length ? 0 : 1, mb = pb.models.length ? 0 : 1;
+    if(ma !== mb) return ma - mb;
+    return placementDisplayName(pa).localeCompare(
+      placementDisplayName(pb), undefined,
+      {numeric:true, sensitivity:"base"}) || a - b;
+  });
+  var shown = matches.slice(0, PLACEMENT_LIST_CAP);
+  $("placementsCount").textContent =
+    fmtNum(matches.length) + " of " + fmtNum(data.stats.glos) +
+    " · " + fmtNum(data.stats.withModel) + " with models · " +
+    fmtNum(data.stats.withoutModel) + " without (not rendered)" +
+    (matches.length > PLACEMENT_LIST_CAP
+      ? " · showing first " + PLACEMENT_LIST_CAP : "");
+  if(!shown.length){
+    $("placementsList").innerHTML =
+      '<div class="placements-empty">No placed objects match that search.</div>';
+    return;
+  }
+  $("placementsList").innerHTML = shown.map(function(i){
+    var p = data.placements[i];
+    var models = placementModelNames(p);
+    var meta = (models.length ? models.join(", ") : "no model") +
+      " · (" + p.position.map(function(v){ return v.toFixed(1); }).join(", ") +
+      ") · 0x" + (p.uid >>> 0).toString(16);
+    return '<button type="button" class="placement-btn' +
+      (state.selectedPlacementUid === p.uid ? " selected" : "") +
+      '" data-placement="' + i + '" title="Focus camera on ' +
+      esc(placementDisplayName(p)) + '">' +
+      '<span class="pname">' + esc(placementDisplayName(p)) + "</span>" +
+      '<span class="pmeta">' + esc(meta) + "</span></button>";
+  }).join("");
+}
+
+/* Focus the camera on a placed object (keeping the current orbit
+   angles), turning placements back on so the object is visible. */
+function focusPlacement(p){
+  if(!view3d || !view3d.scene) return;
+  state.selectedPlacementUid = p.uid;
+  if(!state.placements3d){
+    state.placements3d = true;
+    update3dToggles();
+  }
+  var focus = placementFocus(p);
+  var cam = view3d.camera, mo = view3d.motion;
+  cam.target = focus.target;
+  cam.dist = clampDist3d(focus.radius * 3.2);
+  mo.goalDist = cam.dist; mo.zoomNdc = null; mo.zoomAnchor = null;
+  mo.vel = [0,0,0]; mo.yawVel = 0; mo.pitchVel = 0;
+  updatePlacementsPanel();
   draw3d();
 }
 
@@ -2472,7 +3152,8 @@ function buildScene3d(level, meshes, animatable){
 
   var groups = new Map(), stats = {
     meshes:0, verts:0, tris:0, bound:0, missing:0,
-    missingNames:[], formB:0, skipped:0
+    missingNames:[], formB:0, skipped:0,
+    placementMeshes:0, placementVerts:0, placementTris:0
   };
   var boundNames = new Set(), missingNames = new Set();
   meshes.forEach(function(m){
@@ -2488,8 +3169,13 @@ function buildScene3d(level, meshes, animatable){
       if(texObj) boundNames.add(m.texture.toLowerCase());
       else { missing = true; missingNames.add(m.texture); }
     } else key = "none";
+    /* Placed-object meshes batch separately from static/model meshes
+       (same texture, own group) so the Placements toggle can skip
+       them at draw/pick time without rebuilding the scene. */
+    key = (m.placement ? "p:" : "s:") + key;
     if(!groups.has(key)) groups.set(key, {
       key:key, texObj:texObj, missing:missing, textured:!!m.texture,
+      placement:!!m.placement,
       meshes:[], vertCount:0, triCount:0,
       bboxMin:[Infinity,Infinity,Infinity],
       bboxMax:[-Infinity,-Infinity,-Infinity]
@@ -2498,8 +3184,13 @@ function buildScene3d(level, meshes, animatable){
     g.meshes.push(m);
     g.vertCount += m.vertexCount;
     g.triCount += m.triangles.length / 3;
-    stats.meshes++; stats.verts += m.vertexCount;
-    stats.tris += m.triangles.length / 3;
+    if(m.placement){
+      stats.placementMeshes++; stats.placementVerts += m.vertexCount;
+      stats.placementTris += m.triangles.length / 3;
+    } else {
+      stats.meshes++; stats.verts += m.vertexCount;
+      stats.tris += m.triangles.length / 3;
+    }
   });
   stats.bound = boundNames.size;
   stats.missing = missingNames.size;
@@ -3060,6 +3751,7 @@ function pick3d(clientX, clientY){
   ]);
   var bestT = Infinity;
   view3d.scene.groups.forEach(function(g){
+    if(g.placement && !state.placements3d) return;
     if(!g.posData || !g.indices) return;
     /* Animated poses can leave the bind-pose group bounds, and
        models are small — only cull static level groups. */
@@ -3400,6 +4092,7 @@ function draw3d(){
   gl.activeTexture(gl.TEXTURE0);
 
   view3d.scene.groups.forEach(function(g){
+    if(g.placement && !state.placements3d) return;
     var useTex = state.showTextures3d && g.textured;
     gl.uniform1f(loc.uUseTex, useTex ? 1 : 0);
     gl.bindTexture(gl.TEXTURE_2D,
@@ -3561,6 +4254,35 @@ function hexDump(payload, maxBytes){
   return lines.join("\n");
 }
 
+/* Extra detail rows for placement records: the class-31 container
+   summary, and magic presets (script-defined blobs, not transforms). */
+function placementRecordRows(rec){
+  try{
+    if(rec.classId === 31){
+      var level = state.levels.get(rec.level);
+      var data = level ? resolveLevelPlacements(level) : null;
+      if(data && !data.error)
+        return "<dt>Placed objects</dt><dd>" + fmtNum(data.stats.glos) +
+          " (" + fmtNum(data.stats.placedModels) + " placed models, " +
+          fmtNum(data.stats.withoutModel) + " without a model) — " +
+          "see the 3D tab's static level view</dd>";
+      if(data && data.error)
+        return "<dt>Placed objects</dt><dd>decode failed: " +
+          esc(data.error) + "</dd>";
+    }
+    if(rec.classId === 94 || rec.classId === 95){
+      var preset = parseMagicPresetRecord(rec.payload, rec.version);
+      return "<dt>Magic preset</dt><dd>UID 0x" +
+        (preset.uid >>> 0).toString(16) + " · " +
+        fmtNum(preset.blob.length) +
+        "-byte script-defined blob (not a transform)</dd>";
+    }
+  }catch(err){
+    return "<dt>Placement decode</dt><dd>failed: " + esc(err.message) + "</dd>";
+  }
+  return "";
+}
+
 function openRecordDetail(rec){
   state.selectedRec = rec; state.selectedTex = null;
   var game = gameNameForVersion(rec.version);
@@ -3580,6 +4302,7 @@ function openRecordDetail(rec){
       "<dt>Level</dt><dd>" + esc(rec.level) + "</dd>" +
       "<dt>Source file</dt><dd class=\"mono\">" + esc(rec.path) + "</dd>" +
       (game ? "<dt>Game</dt><dd>" + game + " (GHR version " + rec.version + ")</dd>" : "") +
+      placementRecordRows(rec) +
     "</dl>" +
     '<button type="button" class="btn primary" id="dlPayload">Download payload (.bin)</button>';
   if(strings.length){
