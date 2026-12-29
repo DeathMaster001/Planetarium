@@ -472,6 +472,8 @@
         title="Show placed objects (enemies, props) decoded from DT_DYN_PROP_CONTAINER in the static level view; collectibles have their own toggle">Placements</button>
       <button class="toggle-btn" id="collectiblesToggle" type="button" aria-pressed="true" hidden
         title="Show collectible models — including Scooby Snacks — as part of the level geometry (static level view only; they stay visible even with Placements off)">Collectibles</button>
+      <button class="toggle-btn" id="levelAnimToggle" type="button" aria-pressed="true" hidden
+        title="Play the level's own animations in the static level view, like standing in it in-game: animated textures (waterfalls, checkpoint TVs), scrolling/rotating UVs (conveyors, water, fog), placed objects' idle animations, and Scooby Snacks spinning and bobbing. Off: bind pose and original textures. Particle emitters are not decoded yet.">Level animations</button>
       <button class="toggle-btn" id="animToggle" type="button" aria-pressed="true" hidden>Animations</button>
       <button class="btn" id="frameBtn" type="button" hidden>Frame all</button>
       <input class="search" id="search" type="search" placeholder="Search…" aria-label="Search">
@@ -509,7 +511,7 @@
       everything again — the <b>? Controls</b> button in the 3D view lists the rest.
       Placed objects are decoded too: in the static level view, enemies, props and
       pickups from <span style="font-family:var(--mono);font-size:12.5px">DT_DYN_PROP_CONTAINER</span>
-      render in bind pose where the game places them (the <b>Placements</b> toggle
+      render where the game places them (the <b>Placements</b> toggle
       hides them), and the <b>Placed objects</b> list below the view searches them
       by script/model and click-focuses the camera. Collectibles in both games
       (Scooby Snacks, snack boxes, mubber, costume coins, crystal gems, eggs, …) render as
@@ -522,7 +524,17 @@
       <span style="font-family:var(--mono);font-size:12.5px">apiglobalfunc</span>
       script (the <span style="font-family:var(--mono);font-size:12.5px">Cookies</span>
       groups), decoded and rendered with the snack model where the game
-      puts them. <b>Vertex colors</b> follows the engine: baked lighting on
+      puts them. <b>Level animations</b> (on by default in the static level
+      view) plays the level like you're standing in it: animated textures
+      (waterfalls, caustics, checkpoint TVs), scrolling/rotating UVs
+      (conveyors, water, fog), placed objects looping their idle animation,
+      and Scooby Snacks spinning and bobbing — turn it off for bind pose
+      and original textures. Which idle a placed object plays is chosen by
+      name (<span style="font-family:var(--mono);font-size:12.5px">*_stand</span>,
+      <span style="font-family:var(--mono);font-size:12.5px">*_idle</span>,
+      <span style="font-family:var(--mono);font-size:12.5px">*_float</span>…)
+      since the game picks it in script logic; particle emitters aren't
+      decoded yet, so those stay still. <b>Vertex colors</b> follows the engine: baked lighting on
       static geometry, an additive glow term on models — so a collectible
       with black vertex colors is lit by its material, not rendered black. A model's animation list comes
       from its placed-object descriptors when it is placed in the level.
@@ -1298,13 +1310,27 @@ function animOwner(path){
    m[12:15], row-vector convention (v' = v·M), so mul(a,b) applies a
    first, then b. */
 function matMulDT(a, b){
-  var out = new Array(16), r, c, k, s;
-  for(r=0;r<4;r++) for(c=0;c<4;c++){
-    s = 0;
-    for(k=0;k<4;k++) s += a[r*4 + k] * b[k*4 + c];
-    out[r*4 + c] = s;
-  }
-  return out;
+  /* Unrolled: this runs hundreds of times per frame when the
+     level view poses every idle model. Same math as the naive
+     triple loop out[r][c] = sum_k a[r][k] * b[k][c]. */
+  return [
+    a[0]*b[0] + a[1]*b[4] + a[2]*b[8] + a[3]*b[12],
+    a[0]*b[1] + a[1]*b[5] + a[2]*b[9] + a[3]*b[13],
+    a[0]*b[2] + a[1]*b[6] + a[2]*b[10] + a[3]*b[14],
+    a[0]*b[3] + a[1]*b[7] + a[2]*b[11] + a[3]*b[15],
+    a[4]*b[0] + a[5]*b[4] + a[6]*b[8] + a[7]*b[12],
+    a[4]*b[1] + a[5]*b[5] + a[6]*b[9] + a[7]*b[13],
+    a[4]*b[2] + a[5]*b[6] + a[6]*b[10] + a[7]*b[14],
+    a[4]*b[3] + a[5]*b[7] + a[6]*b[11] + a[7]*b[15],
+    a[8]*b[0] + a[9]*b[4] + a[10]*b[8] + a[11]*b[12],
+    a[8]*b[1] + a[9]*b[5] + a[10]*b[9] + a[11]*b[13],
+    a[8]*b[2] + a[9]*b[6] + a[10]*b[10] + a[11]*b[14],
+    a[8]*b[3] + a[9]*b[7] + a[10]*b[11] + a[11]*b[15],
+    a[12]*b[0] + a[13]*b[4] + a[14]*b[8] + a[15]*b[12],
+    a[12]*b[1] + a[13]*b[5] + a[14]*b[9] + a[15]*b[13],
+    a[12]*b[2] + a[13]*b[6] + a[14]*b[10] + a[15]*b[14],
+    a[12]*b[3] + a[13]*b[7] + a[14]*b[11] + a[15]*b[15]
+  ];
 }
 
 function eulerToMatrixDT(ex, ey, ez){
@@ -1403,6 +1429,7 @@ function poseMeshInto(mesh, world, skin, outPos, posOff, bindNrm, outNrm, nrmOff
     }
   }
   if(mesh.skinSurface && mesh.weights && mesh.bones){
+    var weights = mesh.weights, bones = mesh.bones;
     for(i=0;i<n;i++){
       var x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
       var ax=0, ay=0, az=0, anx=0, any=0, anz=0, wsum=0;
@@ -1412,9 +1439,9 @@ function poseMeshInto(mesh, world, skin, outPos, posOff, bindNrm, outNrm, nrmOff
         nx = bindNrm[no]; ny = bindNrm[no+1]; nz = bindNrm[no+2];
       }
       for(k=0;k<4;k++){
-        var w = mesh.weights[i*4 + k];
+        var w = weights[i*4 + k];
         if(!w) continue;
-        var b = mesh.bones[i*4 + k];
+        var b = bones[i*4 + k];
         var joint = (ji && b < ji.length) ? ji[b] : b;
         var m = skin[joint];
         if(!m) continue;
@@ -1472,6 +1499,182 @@ function poseModelPositions(model, anim, t){
   });
 }
 /* ANIMATION-DECODER-END */
+
+/* =====================================================================
+   Level animation decoders — JS port of static_anim.py (verified
+   against every class-44 / class-103 record in Scaler + Unmasked:
+   23 + 54 texture anims, 19 + 52 UV-matrix anims, every frame texture
+   resolving in its level TEXDIC).
+   Class 44 EI_TEXTURE_ANIM_RES: s32 instance, u32, u32 unknown,
+   u32 frame_count, frames[] {f32 end_time, u32 name_len, name}.
+   Frame i shows while anim time <= end_time[i]; duration is the
+   last end_time. Frame names are ordinary TEXDIC textures.
+   Class 103 EI_UVMATRIX_ANIM_RES: s32 instance, u32, a DTAnimHdr
+   blob (same DTFCurve format as class 79, joint 0xFFFF), u32 a,
+   u32 b, then one 32-byte material texture name per group.
+   Channels are DTAnimTransfo slots: 0/1 UV scale x/y, 3/4 UV
+   translation x/y, 8 UV rotation z. The engine loads the result as
+   a GX 2x4 texture matrix: u' = a*u + b*v + frac(trans_x),
+   v' = c*u + d*v + frac(trans_y) with a = sx*cos(rz),
+   b = -sy*sin(rz), c = sx*sin(rz), d = sy*cos(rz).
+   Looping is a Play() flag chosen by level scripts, not stored in
+   either resource; ambient level anims loop in-game, so the level
+   clock loops everything. Attachment is by placed-object
+   descriptors (class 11 -> 44, class 101 -> 103; see
+   resolveLevelAnimations).
+   ===================================================================== */
+/* LEVEL-ANIM-DECODER-BEGIN */
+
+function parseTextureAnim(payload){
+  if(payload.length < 16) throw new Error("class 44 payload too small");
+  var dv = new DataView(payload.buffer, payload.byteOffset,
+                        payload.byteLength);
+  var count = dv.getUint32(12), pos = 16, frames = [], i, j;
+  if(count > 4096) throw new Error("class 44 frame count " + count);
+  for(i=0;i<count;i++){
+    if(pos + 8 > payload.length)
+      throw new Error("class 44 frame " + i + " out of bounds");
+    var endTime = dv.getFloat32(pos), nameLen = dv.getUint32(pos + 4);
+    pos += 8;
+    if(nameLen > 256 || pos + nameLen > payload.length)
+      throw new Error("class 44 frame name out of bounds");
+    var name = "";
+    for(j=0;j<nameLen && payload[pos + j] !== 0;j++)
+      name += String.fromCharCode(payload[pos + j]);
+    pos += nameLen;
+    frames.push({endTime:endTime, name:name});
+  }
+  if(pos !== payload.length)
+    throw new Error("class 44: consumed " + pos + " of " +
+                    payload.length + " bytes");
+  return {
+    instanceId: dv.getInt32(0),
+    frames: frames,
+    duration: frames.length ? frames[frames.length - 1].endTime : 0
+  };
+}
+
+/* Texture name shown at time t (EFTextureAnim::Update rule), looped
+   on the resource duration. Null when the anim has no frames. */
+function textureFrameAt(anim, t){
+  if(!anim || !anim.frames.length) return null;
+  if(anim.duration > 0) t = t % anim.duration;
+  for(var i=0;i<anim.frames.length;i++)
+    if(t <= anim.frames[i].endTime) return anim.frames[i].name;
+  return anim.frames[anim.frames.length - 1].name;
+}
+
+function parseUvMatrixAnim(payload){
+  if(payload.length < 8 + 16)
+    throw new Error("class 103 payload too small");
+  var dv = new DataView(payload.buffer, payload.byteOffset,
+                        payload.byteLength);
+  var blob = 8;
+  var size = dv.getUint32(blob), duration = dv.getFloat32(blob + 8);
+  var groupCount = payload[blob + 12];
+  if(size < 16 || blob + size + 8 + 32 * groupCount !== payload.length)
+    throw new Error("class 103: size mismatch " + payload.length +
+                    " vs " + (blob + size + 8 + 32 * groupCount));
+  var groups = [], pos = blob + 16, g, i, j;
+  for(g=0;g<groupCount;g++){
+    if(pos + 8 > blob + size)
+      throw new Error("class 103 group " + g + " out of bounds");
+    var nchan = dv.getUint16(pos + 4), channels = {};
+    for(i=0;i<nchan;i++){
+      var word = dv.getUint32(pos + 8 + i * 8);
+      var off = dv.getUint32(pos + 12 + i * 8);
+      channels[word & 0xFF] = parseAnimCurve(dv, blob + off);
+    }
+    groups.push({channels:channels, texture:""});
+    pos += 8 + 8 * nchan;
+  }
+  var namesAt = blob + size + 8;
+  for(g=0;g<groupCount;g++){
+    var name = "", base = namesAt + g * 32;
+    for(j=0;j<32 && payload[base + j] !== 0;j++)
+      name += String.fromCharCode(payload[base + j]);
+    groups[g].texture = name;
+  }
+  return {
+    instanceId: dv.getInt32(0),
+    duration: duration,
+    groups: groups
+  };
+}
+
+/* 2x3 UV transform [a, b, tx, c, d, ty] at time t, looped on the
+   resource duration: u' = a*u + b*v + tx, v' = c*u + d*v + ty.
+   Defaults are scale 1, translation 0, rotation 0. */
+function uvMatrixAt(group, t, duration){
+  if(duration > 0) t = t % duration;
+  var vals = {0:1, 1:1, 3:0, 4:0, 8:0};
+  Object.keys(group.channels).forEach(function(ch){
+    vals[ch] = evaluateAnimCurve(group.channels[ch], t);
+  });
+  var cosR = Math.cos(vals[8]), sinR = Math.sin(vals[8]);
+  return [
+    vals[0] * cosR, -vals[1] * sinR, vals[3] - Math.floor(vals[3]),
+    vals[0] * sinR,  vals[1] * cosR, vals[4] - Math.floor(vals[4])
+  ];
+}
+
+/* Which animation a placed object idles in is script logic (each
+   Glo's script calls Play with an index; there is no default-anim
+   field in the data), so pick by name: an idle-like suffix first
+   (*_stand / *_stand_base / *_idle / *_float / *_loop / *_spin,
+   then *_hover / *_fly; shortest name wins within a suffix so
+   *_stand beats longer variants), else a lone animation that isn't
+   an event (break/death/open/attack/… — breakables show bind pose
+   in-game until broken), else bind pose (null). Entries are
+   {name, ...}; the chosen entry is returned. */
+var LEVEL_IDLE_SUFFIXES = ["_stand_base", "_stand", "_idle", "_float",
+                           "_loop", "_spin", "_hover", "_fly"];
+var LEVEL_EVENT_ANIM_RE =
+  /(break|death|die|open|close|attack|hit|ouch|grab|appear|disappear|spawn|destroy|explode|activate|trigger|collect|pickup|walk|run|jump|fall)/;
+function pickLevelIdleAnim(entries){
+  if(!entries || !entries.length) return null;
+  var i, s, candidates;
+  for(s=0;s<LEVEL_IDLE_SUFFIXES.length;s++){
+    var suffix = LEVEL_IDLE_SUFFIXES[s];
+    candidates = entries.filter(function(e){
+      return e.name.toLowerCase().slice(-suffix.length) === suffix;
+    });
+    if(candidates.length){
+      candidates.sort(function(a, b){
+        return a.name.length - b.name.length ||
+               a.name.localeCompare(b.name);
+      });
+      return candidates[0];
+    }
+  }
+  /* Suffix without the underscore (medalspin) still reads as idle. */
+  candidates = entries.filter(function(e){
+    var n = e.name.toLowerCase();
+    return n.slice(-4) === "spin" || n.slice(-5) === "float" ||
+           n.slice(-4) === "loop";
+  });
+  if(candidates.length) return candidates[0];
+  /* Idle variants (*_stand_a, *_stand_ground) only when no exact
+     idle exists — enemies often idle in a stand variant. */
+  for(s=0;s<LEVEL_IDLE_SUFFIXES.length;s++){
+    var variant = LEVEL_IDLE_SUFFIXES[s] + "_";
+    candidates = entries.filter(function(e){
+      return e.name.toLowerCase().indexOf(variant) >= 0;
+    });
+    if(candidates.length){
+      candidates.sort(function(a, b){
+        return a.name.length - b.name.length ||
+               a.name.localeCompare(b.name);
+      });
+      return candidates[0];
+    }
+  }
+  if(entries.length === 1 &&
+     !LEVEL_EVENT_ANIM_RE.test(entries[0].name.toLowerCase()))
+    return entries[0];
+  return null;
+}
+/* LEVEL-ANIM-DECODER-END */
 
 /* =====================================================================
    Placement decoder — JS port of placements.py (verified against all
@@ -1906,9 +2109,14 @@ function placedMeshesForLevel(level){
   /* Transform one decoded model into world space and append its
      meshes, tagged collectible (Collectibles toggle, incl. Scooby
      Snacks) or placement (Placements toggle). `frame` is
-     {position, lookRight, lookUp, lookAt}. Returns true if any
-     mesh was appended. */
-  function appendModel(rec, frame, scale, isCollectible, isSnack){
+     {position, lookRight, lookUp, lookAt}. `animRef` identifies the
+     instance for the Level animations toggle ({kind:"placed",
+     placement, modelEntry} or {kind:"snack", snack, frame}); the
+     clone keeps sourceMesh/modelGeom so the idle pose can be
+     re-skinned in model space and re-transformed per instance.
+     Returns true if any mesh was appended. */
+  function appendModel(rec, frame, scale, isCollectible, isSnack,
+                       animRef){
     var geom;
     try{
       if(!rec._geom)
@@ -1952,6 +2160,9 @@ function placedMeshesForLevel(level){
       clone.collectible = !!isCollectible;
       clone.placement = !clone.collectible;
       clone.snack = !!isSnack;
+      clone.levelAnimRef = animRef || null;
+      clone.sourceMesh = mesh;
+      clone.modelGeom = geom;
       clone.weights = null; clone.bones = null;
       clone.jointIndices = null; clone.skinSurface = false;
       out.meshes.push(clone);
@@ -1967,7 +2178,8 @@ function placedMeshesForLevel(level){
     }
     p.models.forEach(function(m){
       if(!m.rec){ out.modelsSkipped++; return; }
-      if(appendModel(m.rec, p, m.scale, !!p.collectible, false)){
+      if(appendModel(m.rec, p, m.scale, !!p.collectible, false,
+                     {kind:"placed", placement:p, modelEntry:m})){
         out.modelsRendered++;
         if(p.collectible) out.collectibleModelsRendered++;
       } else out.modelsSkipped++;
@@ -1987,7 +2199,8 @@ function placedMeshesForLevel(level){
         lookUp: [m[4], m[5], m[6]],
         lookAt: [m[8], m[9], m[10]]
       };
-      if(appendModel(snack.modelRec, frame, [1,1,1], true, true)){
+      if(appendModel(snack.modelRec, frame, [1,1,1], true, true,
+                     {kind:"snack", snack:snack, frame:frame})){
         out.snackInstances++;
         out.collectibleModelsRendered++;
       } else out.snackModelsSkipped++;
@@ -2312,6 +2525,12 @@ function annotateSnacks(level, result){
    ===================================================================== */
 
 var TEX_CAP = 600, REC_CAP = 1000;
+/* Level animations default on (the in-game look), except for
+   reduced-motion users, who can still flip the toggle on. */
+function defaultLevelAnimOn(){
+  return !(typeof window !== "undefined" && window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
 var state = {
   levels: new Map(),       /* key -> {key,name,textures,records,files:Set,versions:Set} */
   selected: "__all__",
@@ -2340,6 +2559,9 @@ var state = {
   animSource: "",          /* "placements" (exact) | "owner" (path match) */
   placements3d: true,      /* placed objects in static level view */
   collectibles3d: true,    /* collectible models in level geometry */
+  levelAnim3d: defaultLevelAnimOn(), /* level's own animations */
+  levelAnimTime: 0,        /* shared level clock, seconds */
+  levelAnimLevelKey: null, /* level the clock belongs to */
   placementSearch: "",
   placementFilter: "",     /* "" | "collectibles" | collectible type key */
   selectedPlacementUid: null
@@ -2534,12 +2756,16 @@ function closeFolderFiles(){
   state.animSource = "";
   state.placements3d = true;
   state.collectibles3d = true;
+  state.levelAnim3d = defaultLevelAnimOn();
+  state.levelAnimTime = 0;
+  state.levelAnimLevelKey = null;
   state.placementSearch = "";
   state.placementFilter = "";
   state.selectedPlacementUid = null;
   $("animSpeed").value = "1";
   $("animBar").hidden = true;
   $("animToggle").hidden = true;
+  $("levelAnimToggle").hidden = true;
   refreshAnimControls();
   updateFlipToggle();
   update3dToggles();
@@ -2732,6 +2958,7 @@ function renderContent(){
   $("lightToggle").hidden = !is3d;
   $("placementsToggle").hidden = !is3d;
   $("collectiblesToggle").hidden = !is3d;
+  $("levelAnimToggle").hidden = !is3d;
   $("animToggle").hidden = !is3d;
   $("animBar").hidden = !is3d;
   $("frameBtn").hidden = !is3d;
@@ -3200,6 +3427,7 @@ function update3dToggles(){
   $("lightToggle").setAttribute("aria-pressed", state.lighting3d ? "true" : "false");
   $("placementsToggle").setAttribute("aria-pressed", state.placements3d ? "true" : "false");
   $("collectiblesToggle").setAttribute("aria-pressed", state.collectibles3d ? "true" : "false");
+  $("levelAnimToggle").setAttribute("aria-pressed", state.levelAnim3d ? "true" : "false");
   $("animToggle").setAttribute("aria-pressed", state.animations3d ? "true" : "false");
   $("animLoopToggle").setAttribute("aria-pressed", state.animLoop ? "true" : "false");
 }
@@ -3216,10 +3444,19 @@ $("lightToggle").addEventListener("click", function(){
   state.lighting3d = !state.lighting3d; update3dToggles(); draw3d();
 });
 $("placementsToggle").addEventListener("click", function(){
-  state.placements3d = !state.placements3d; update3dToggles(); draw3d();
+  state.placements3d = !state.placements3d; update3dToggles();
+  /* Newly visible animated instances pose at the current level
+     time right away, not one frame later. */
+  if(levelAnimActive()) applyLevelAnimPose(true);
+  draw3d();
 });
 $("collectiblesToggle").addEventListener("click", function(){
-  state.collectibles3d = !state.collectibles3d; update3dToggles(); draw3d();
+  state.collectibles3d = !state.collectibles3d; update3dToggles();
+  if(levelAnimActive()) applyLevelAnimPose(true);
+  draw3d();
+});
+$("levelAnimToggle").addEventListener("click", function(){
+  setLevelAnim3d(!state.levelAnim3d);
 });
 $("frameBtn").addEventListener("click", function(){ frameAll3d(); });
 $("modelPicker").addEventListener("change", function(e){
@@ -3231,6 +3468,7 @@ $("modelPicker").addEventListener("change", function(e){
 
 function destroy3d(){
   stopAnimLoop();
+  stopLevelAnimLoop();
   stopCameraLoop();
   if(view3d && view3d.motion){
     view3d.motion.keys.clear();
@@ -3484,7 +3722,9 @@ function refreshAnimControls(){
     : state.animSource === "owner" ? " (matched by source path)" : "";
   $("animHint").textContent = !isModel
     ? (state.modelRec ? "3D view unavailable."
-                      : "Select a model above to play its animations.")
+                      : "Level view: the Level animations toggle plays " +
+                        "the whole level; select a model above to play " +
+                        "its skeletal animations.")
     : !state.animList.length
       ? "Showing bind pose."
       : !on
@@ -3550,6 +3790,503 @@ $("animSpeed").addEventListener("change", function(e){
   state.animSpeed = parseFloat(e.target.value) || 1;
 });
 
+/* ---------- level animations (static level view) ----------
+   One toggle, whole level alive like standing in it in-game, all
+   looping on one shared level clock (state.levelAnimTime):
+   - texture frame anims (class 44 via class-11 descriptors),
+   - UV matrix anims (class 103 via class-101 descriptors),
+   - placed objects looping an idle skeletal anim (class 75 -> 79,
+     chosen by pickLevelIdleAnim),
+   - Scooby Snacks spinning/bobbing in code (FN_SpineCookie:
+     basis rotates 5.0 rad/s around Y, bob is 0.18*sin(phase) with
+     phase advancing 4.712389 rad/s — constants read from the
+     cookiemanager script in W0L1).
+   Most texture/UV anims target placed models (water planes, domes,
+   fog, conveyors, checkpoint TVs are placements), not the static
+   object; only 8 Scaler descriptors target static geometry
+   (REFPUID 0x18000000|static instance). Attachment matches the
+   engine: a class-11 descriptor replaces the first material whose
+   texture name matches TEXTURE_FILE_NAME (case-insensitive) on the
+   target instance; class-101 groups each match materials by their
+   own texture name and every group updates. Descriptors whose
+   texture matches no material on the target are dead in-game too
+   (2 in the shipped data) and counted, not rendered. Particles
+   (class 37/41) are not decoded, so emitters stay still.
+   Toggle off restores the exact previous look: bind pose, original
+   material textures, identity UV transform. The clock pauses
+   while the toggle is off, the tab is hidden, or a single model is
+   shown, and resumes without a jump. */
+
+function texAnimOf(rec){
+  if(rec._texAnim === undefined){
+    try{ rec._texAnim = parseTextureAnim(rec.payload); }
+    catch(err){
+      rec._texAnim = null;
+      console.warn("Planetarium: texture anim decode failed", err);
+    }
+  }
+  return rec._texAnim;
+}
+function uvAnimOf(rec){
+  if(rec._uvAnim === undefined){
+    try{ rec._uvAnim = parseUvMatrixAnim(rec.payload); }
+    catch(err){
+      rec._uvAnim = null;
+      console.warn("Planetarium: UV anim decode failed", err);
+    }
+  }
+  return rec._uvAnim;
+}
+
+function levelAnimInfo(){
+  return {texAnims:new Map(), uvAnims:new Map(), idle:null,
+          dynamic:false};
+}
+function modelTextureNames(rec){
+  var names = new Set();
+  try{
+    if(!rec._geom)
+      rec._geom = decodeGeometryRecord(rec.classId, rec.payload);
+    rec._geom.meshes.forEach(function(m){
+      if(m.texture) names.add(m.texture.toLowerCase());
+    });
+  }catch(err){ /* undecodable model: no materials to animate */ }
+  return names;
+}
+
+/* Resolve every level animation attachment for the static view.
+   Returns a plan: per-instance info keyed by model entry object
+   (the identity placedMeshesForLevel tags onto clones), a static
+   info, a snack info, and active counts for the stats line.
+   Never throws: a bad descriptor is counted and skipped so the
+   level still renders. */
+function resolveLevelAnimations(level, staticRec, placementsData){
+  var plan = {
+    staticInfo: levelAnimInfo(),
+    byModelEntry: new Map(),
+    snackInfo: null,
+    poseCache: new Map(),
+    hasAny: false,
+    stats: {texAnims:0, uvAnims:0, idleModels:0, snacks:0,
+            deadTex:0, deadUv:0, duplicates:0, errors:0}
+  };
+  var staticTextures = staticRec ? modelTextureNames(staticRec)
+                                 : new Set();
+  function infoFor(entry){
+    if(!plan.byModelEntry.has(entry))
+      plan.byModelEntry.set(entry, levelAnimInfo());
+    return plan.byModelEntry.get(entry);
+  }
+  function rendered(p){
+    return !(p.collectible && p.collectible.template);
+  }
+  placementsData.placements.forEach(function(p){
+    if(!rendered(p)) return;
+    /* Rendered model entries by descriptor PUID (= model instance
+       id), the REFPUID target space for classes 11/75/101. */
+    var entriesByPuid = new Map();
+    p.models.forEach(function(m){
+      if(!m.rec) return;
+      if(!entriesByPuid.has(m.descriptor.puid))
+        entriesByPuid.set(m.descriptor.puid, []);
+      entriesByPuid.get(m.descriptor.puid).push(m);
+    });
+    /* Skeletal idle per model entry from its class-75 set. */
+    var animsByRef = new Map();
+    p.descriptors.forEach(function(d){
+      if(d.classId !== 75 || !d.resourceRec ||
+         d.resourceRec.classId !== 79) return;
+      if(!animsByRef.has(d.refpuid)) animsByRef.set(d.refpuid, []);
+      var list = animsByRef.get(d.refpuid);
+      if(list.indexOf(d.resourceRec) < 0) list.push(d.resourceRec);
+    });
+    p.models.forEach(function(m){
+      if(!m.rec) return;
+      var recs = animsByRef.get(m.descriptor.puid) || [];
+      var entries = [];
+      recs.forEach(function(rec){
+        var h = animHeaderOf(rec);
+        if(h) entries.push({rec:rec, header:h, name:h.name});
+      });
+      var pick = pickLevelIdleAnim(entries);
+      if(pick && pick.header.duration > 0){
+        var info = infoFor(m);
+        info.idle = pick;
+        info.dynamic = true;
+        plan.stats.idleModels++;
+      }
+    });
+    /* Texture / UV anims. */
+    p.descriptors.forEach(function(d){
+      if(d.classId !== 11 && d.classId !== 101) return;
+      if(!d.resourceRec) return;
+      try{
+        var targets = [];   /* {info, textures} */
+        if((d.refpuid >>> 24) === 0x18){
+          /* Static level object (Scaler environnement Glo). */
+          if(staticRec &&
+             (d.refpuid & 0xFFFFFF) ===
+               (staticRec.instanceId & 0xFFFFFF))
+            targets.push({info:plan.staticInfo,
+                          textures:staticTextures});
+        } else {
+          (entriesByPuid.get(d.refpuid) || []).forEach(function(m){
+            targets.push({info:infoFor(m),
+                          textures:modelTextureNames(m.rec)});
+          });
+        }
+        if(d.classId === 11){
+          if(d.resourceRec.classId !== 44) return;
+          var anim = texAnimOf(d.resourceRec);
+          var targetName = (d.props && d.props.TEXTURE_FILE_NAME) || "";
+          var key = targetName.toLowerCase();
+          if(!anim || !anim.frames.length || !key){
+            plan.stats.errors++;
+            return;
+          }
+          targets.forEach(function(t){
+            if(!t.textures.has(key)){ plan.stats.deadTex++; return; }
+            if(t.info.texAnims.has(key)){
+              plan.stats.duplicates++;
+              return;
+            }
+            t.info.texAnims.set(key, {
+              rec:d.resourceRec, anim:anim, targetName:targetName,
+              key:(d.resourceRec.path || "") + "#" +
+                  d.resourceRec.instanceId + "#" + key
+            });
+            plan.stats.texAnims++;
+          });
+        } else {
+          if(d.resourceRec.classId !== 103) return;
+          var uvAnim = uvAnimOf(d.resourceRec);
+          if(!uvAnim || !uvAnim.groups.length){
+            plan.stats.errors++;
+            return;
+          }
+          targets.forEach(function(t){
+            uvAnim.groups.forEach(function(group){
+              var gkey = group.texture.toLowerCase();
+              if(!gkey || !t.textures.has(gkey)){
+                plan.stats.deadUv++;
+                return;
+              }
+              if(t.info.uvAnims.has(gkey)){
+                plan.stats.duplicates++;
+                return;
+              }
+              t.info.uvAnims.set(gkey, {
+                rec:d.resourceRec, anim:uvAnim, group:group,
+                key:(d.resourceRec.path || "") + "#" +
+                    d.resourceRec.instanceId + "#" + gkey
+              });
+              plan.stats.uvAnims++;
+            });
+          });
+        }
+      }catch(err){
+        plan.stats.errors++;
+        console.warn("Planetarium: level anim descriptor failed", err);
+      }
+    });
+  });
+  if(placementsData.snacks && placementsData.snacks.rendered > 0){
+    plan.snackInfo = levelAnimInfo();
+    plan.snackInfo.dynamic = true;
+    plan.stats.snacks = placementsData.snacks.rendered;
+  }
+  plan.hasAny = plan.stats.texAnims > 0 || plan.stats.uvAnims > 0 ||
+    plan.stats.idleModels > 0 || plan.stats.snacks > 0;
+  return plan;
+}
+
+/* Animation info for one scene mesh under a plan (null in the
+   single-model view, where the Animations toggle rules instead). */
+function levelAnimInfoForMesh(plan, mesh){
+  if(!plan) return null;
+  var ref = mesh.levelAnimRef;
+  if(ref && ref.kind === "placed")
+    return plan.byModelEntry.get(ref.modelEntry) || null;
+  if(ref && ref.kind === "snack") return plan.snackInfo;
+  if(!mesh.placement && !mesh.collectible) return plan.staticInfo;
+  return null;
+}
+
+var levelAnimRafId = null, levelAnimLastTs = 0;
+function levelAnimActive(){
+  return !!(state.levelAnim3d && state.tab === "3d" &&
+    !state.modelRec && view3d && view3d.scene &&
+    view3d.levelAnimPlan && view3d.levelAnimPlan.hasAny);
+}
+function startLevelAnimLoop(){
+  if(levelAnimRafId !== null || !levelAnimActive()) return;
+  levelAnimLastTs = 0;
+  levelAnimRafId = requestAnimationFrame(levelAnimTick);
+}
+function stopLevelAnimLoop(){
+  if(levelAnimRafId !== null) cancelAnimationFrame(levelAnimRafId);
+  levelAnimRafId = null;
+  levelAnimLastTs = 0;
+}
+function levelAnimTick(ts){
+  levelAnimRafId = null;
+  if(!levelAnimActive()) return;
+  if(typeof document !== "undefined" && document.hidden){
+    levelAnimLastTs = 0;   /* paused: resume without a jump */
+    levelAnimRafId = requestAnimationFrame(levelAnimTick);
+    return;
+  }
+  if(levelAnimLastTs){
+    var dt = (ts - levelAnimLastTs) / 1000;
+    if(dt > 0.1) dt = 0.1;   /* hitch / hidden tab: no jump */
+    if(dt > 0) state.levelAnimTime += dt;
+  }
+  levelAnimLastTs = ts;
+  applyLevelAnimPose();
+  draw3d();
+  if(levelAnimActive())
+    levelAnimRafId = requestAnimationFrame(levelAnimTick);
+}
+if(typeof document !== "undefined" &&
+   document.addEventListener){
+  document.addEventListener("visibilitychange", function(){
+    levelAnimLastTs = 0;
+  });
+}
+
+/* Model-space bind normals for posing (stored, zero-patched, or
+   computed), cached on the source mesh. */
+function levelBindNormals(mesh){
+  if(mesh._levelBindNormals) return mesh._levelBindNormals;
+  var nrm = new Float32Array(mesh.vertexCount * 3), i;
+  if(mesh.normal){
+    nrm.set(mesh.normal);
+    var hasZero = false;
+    for(i=0;i<mesh.vertexCount;i++){
+      var nx = mesh.normal[i*3], ny = mesh.normal[i*3+1],
+          nz = mesh.normal[i*3+2];
+      if(nx*nx + ny*ny + nz*nz < 1e-12){ hasZero = true; break; }
+    }
+    if(hasZero){
+      var computed = new Float32Array(mesh.vertexCount * 3);
+      computeMeshNormals(mesh.pos, mesh.triangles, computed, 0);
+      for(i=0;i<mesh.vertexCount;i++){
+        var sx = mesh.normal[i*3], sy = mesh.normal[i*3+1],
+            sz = mesh.normal[i*3+2];
+        if(sx*sx + sy*sy + sz*sz < 1e-12){
+          nrm[i*3] = computed[i*3];
+          nrm[i*3+1] = computed[i*3+1];
+          nrm[i*3+2] = computed[i*3+2];
+        }
+      }
+    }
+  } else {
+    computeMeshNormals(mesh.pos, mesh.triangles, nrm, 0);
+  }
+  mesh._levelBindNormals = nrm;
+  return nrm;
+}
+
+/* Posed model-space positions/normals for one (geometry, idle
+   anim) at the current level time, shared by every instance of
+   that pair this frame: the model is CPU-skinned once per frame
+   (~20k verts in the busiest levels) into reused buffers, then
+   each instance only pays its world transform. Recomputed when
+   the clock advances; identical time reuses the pose. */
+function posedModelForLevel(plan, geom, idle, t){
+  var byAnim = plan.poseCache.get(geom);
+  if(!byAnim){
+    byAnim = new Map();
+    plan.poseCache.set(geom, byAnim);
+  }
+  var entry = byAnim.get(idle.rec);
+  if(!entry){
+    entry = {t:-1, normals:false, perMesh:new Map()};
+    byAnim.set(idle.rec, entry);
+  }
+  /* Normals only matter with the Lighting toggle on; a pose
+     computed without them recomputes if lighting comes back. */
+  var wantNormals = state.lighting3d;
+  if(entry.t === t && (!wantNormals || entry.normals)) return entry;
+  entry.t = t;
+  entry.normals = wantNormals;
+  var dur = idle.header.duration;
+  var anim = null;
+  try{ anim = animOf(idle.rec); }
+  catch(err){
+    console.warn("Planetarium: idle anim decode failed", err);
+  }
+  var world = null, skin = null;
+  if(anim){
+    world = poseJointMatrices(geom, anim, dur > 0 ? t % dur : 0);
+    skin = skinMatricesDT(geom, world);
+  }
+  geom.meshes.forEach(function(mesh){
+    if(!mesh.triangles.length) return;
+    if(mesh.isModel && (mesh.pipelineFlags & 0x80000)) return;
+    var buf = entry.perMesh.get(mesh);
+    if(!buf){
+      buf = {pos:new Float32Array(mesh.vertexCount * 3),
+             nrm:new Float32Array(mesh.vertexCount * 3)};
+      entry.perMesh.set(mesh, buf);
+    }
+    if(anim){
+      poseMeshInto(mesh, world, skin, buf.pos, 0,
+                   wantNormals ? levelBindNormals(mesh) : null,
+                   wantNormals ? buf.nrm : null, 0);
+    } else {
+      buf.pos.set(mesh.pos);
+      buf.nrm.set(levelBindNormals(mesh));
+    }
+  });
+  return entry;
+}
+
+/* Write one dynamic segment's posed model-space verts into its
+   scene group at the current level time. Placed instances apply
+   their placement frame/scale; snacks additionally rotate around
+   world Y and bob (FN_SpineCookie constants, see header). */
+function writeLevelAnimSegment(plan, group, seg, t){
+  var mesh = seg.mesh, ref = mesh.levelAnimRef;
+  if(!ref) return;
+  var srcPos, srcNrm, frame, scale, rotY = 0, bobY = 0;
+  if(ref.kind === "snack"){
+    srcPos = mesh.sourceMesh.pos;
+    srcNrm = levelBindNormals(mesh.sourceMesh);
+    frame = ref.frame;
+    scale = [1,1,1];
+    rotY = t * 5.0;
+    bobY = 0.18 * Math.sin(t * 4.712389);
+  } else {
+    var info = plan.byModelEntry.get(ref.modelEntry);
+    if(!info || !info.idle) return;
+    var posed = posedModelForLevel(plan, mesh.modelGeom, info.idle, t);
+    var buf = posed.perMesh.get(mesh.sourceMesh);
+    if(!buf) return;
+    srcPos = buf.pos;
+    srcNrm = buf.nrm;
+    frame = ref.placement;
+    scale = ref.modelEntry.scale || [1,1,1];
+  }
+  var cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+  var invX = scale[0] ? 1/scale[0] : 0;
+  var invY = scale[1] ? 1/scale[1] : 0;
+  var invZ = scale[2] ? 1/scale[2] : 0;
+  var sx = scale[0], sy = scale[1], sz = scale[2];
+  var px = frame.position[0], py = frame.position[1] + bobY,
+      pz = frame.position[2];
+  var r0 = frame.lookRight[0], r1 = frame.lookRight[1],
+      r2 = frame.lookRight[2];
+  var u0 = frame.lookUp[0], u1 = frame.lookUp[1], u2 = frame.lookUp[2];
+  var a0 = frame.lookAt[0], a1 = frame.lookAt[1], a2 = frame.lookAt[2];
+  var pos = group.posData, nrm = group.nrmData;
+  var base = seg.offset * 3, i;
+  for(i=0;i<mesh.vertexCount;i++){
+    var x = srcPos[i*3] * sx;
+    var y = srcPos[i*3+1] * sy;
+    var z = srcPos[i*3+2] * sz;
+    var ox = x*r0 + y*u0 + z*a0;
+    var oy = x*r1 + y*u1 + z*a1;
+    var oz = x*r2 + y*u2 + z*a2;
+    var o = base + i*3;
+    pos[o]   = px + ox*cosR + oz*sinR;
+    pos[o+1] = py + oy;
+    pos[o+2] = pz - ox*sinR + oz*cosR;
+    if(!state.lighting3d) continue;
+    var nx = srcNrm[i*3] * invX;
+    var ny = srcNrm[i*3+1] * invY;
+    var nz = srcNrm[i*3+2] * invZ;
+    var wx = nx*r0 + ny*u0 + nz*a0;
+    var wy = nx*r1 + ny*u1 + nz*a1;
+    var wz = nx*r2 + ny*u2 + nz*a2;
+    var rx = wx*cosR + wz*sinR;
+    var rz = -wx*sinR + wz*cosR;
+    var len = Math.sqrt(rx*rx + wy*wy + rz*rz);
+    if(len > 1e-12){
+      nrm[o] = rx/len; nrm[o+1] = wy/len; nrm[o+2] = rz/len;
+    } else {
+      nrm[o] = 0; nrm[o+1] = 1; nrm[o+2] = 0;
+    }
+  }
+}
+
+/* Pose every visible dynamic group at the level clock and upload.
+   Hidden groups (Placements/Collectibles off) are skipped — they
+   pose immediately when toggled back on (force). Texture/UV anims
+   need no pose work: draw3d binds the current frame / UV matrix
+   every frame. Skeletal idles pose at 30 Hz (their authored rate;
+   CPU skinning every placed model is the expensive part) while
+   snack spin/bob — a cheap rigid transform — stays per-frame. */
+var levelAnimLastPoseT = -1;
+function applyLevelAnimPose(force){
+  if(!view3d || !view3d.scene || !view3d.levelAnimPlan) return;
+  var plan = view3d.levelAnimPlan, gl = view3d.gl;
+  var t = state.levelAnimTime;
+  var skeletalT = Math.floor(t * 30) / 30;
+  var poseSkeletal = !!force || skeletalT !== levelAnimLastPoseT;
+  if(poseSkeletal) levelAnimLastPoseT = skeletalT;
+  view3d.scene.groups.forEach(function(g){
+    if(!g.dynamic || !g.segments || !groupVisible3d(g)) return;
+    var dirty = false;
+    g.segments.forEach(function(seg){
+      var ref = seg.mesh.levelAnimRef;
+      if(ref && ref.kind === "snack"){
+        writeLevelAnimSegment(plan, g, seg, t);
+        dirty = true;
+      } else if(poseSkeletal){
+        writeLevelAnimSegment(plan, g, seg, skeletalT);
+        dirty = true;
+      }
+    });
+    if(!dirty) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.posBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.posData);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.nrmBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.nrmData);
+  });
+}
+
+/* Toggle off: exact bind pose back into every dynamic group. */
+function restoreLevelBindPose(){
+  if(!view3d || !view3d.scene) return;
+  var gl = view3d.gl;
+  view3d.scene.groups.forEach(function(g){
+    if(!g.dynamic || !g.bindPos) return;
+    g.posData.set(g.bindPos);
+    g.nrmData.set(g.bindNrm);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.posBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.posData);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.nrmBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.nrmData);
+  });
+}
+
+function setLevelAnim3d(on){
+  state.levelAnim3d = !!on;
+  update3dToggles();
+  if(state.levelAnim3d){
+    if(levelAnimActive()){
+      applyLevelAnimPose(true);
+      startLevelAnimLoop();
+    }
+  } else {
+    stopLevelAnimLoop();
+    restoreLevelBindPose();
+  }
+  draw3d();
+}
+
+/* Called from render3d after the scene is built: start or stop
+   the level clock for the new scene and pose the first frame
+   synchronously so there is no bind-pose flash. */
+function setupLevelAnimations(){
+  stopLevelAnimLoop();
+  if(levelAnimActive()){
+    applyLevelAnimPose(true);
+    startLevelAnimLoop();
+  }
+}
+
 function modelLabel(rec){
   var base = (rec.label || "").split(/[\\\/]/).pop();
   return (base || rec.className) + "  (#" + rec.instanceId + ")";
@@ -3563,6 +4300,7 @@ function render3d(){
     setupAnimations(null);
     $("placementsToggle").disabled = true;
     $("collectiblesToggle").disabled = true;
+    $("levelAnimToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>3D</b> — pick a level to render its geometry.";
     content.innerHTML = '<div class="no-results">Pick a level on the left to see it in 3D.</div>';
     return;
@@ -3593,6 +4331,7 @@ function render3d(){
     setupAnimations(null);
     $("placementsToggle").disabled = true;
     $("collectiblesToggle").disabled = true;
+    $("levelAnimToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — no 3D geometry records loaded.";
     content.innerHTML = '<div class="no-results">This level has no STATIC_3D_OBJECT_INST or EF_3DOBJ_RES records — load its .ghr file to render it in 3D.</div>';
     return;
@@ -3608,6 +4347,7 @@ function render3d(){
     setupAnimations(null);
     $("placementsToggle").disabled = true;
     $("collectiblesToggle").disabled = true;
+    $("levelAnimToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — geometry decode failed.";
     content.innerHTML = '<div class="no-results">Could not decode this geometry: ' +
       esc(err.message) + "</div>";
@@ -3676,17 +4416,26 @@ function render3d(){
   view3d.placementsData = placementsData;
   $("placementsToggle").disabled = !!state.modelRec;
   $("collectiblesToggle").disabled = !!state.modelRec;
+  $("levelAnimToggle").disabled = !!state.modelRec;
   var sceneMeshes = geom.meshes;
-  var placed = null;
+  var placed = null, levelAnimPlan = null;
   if(!state.modelRec){
     placed = placedMeshesForLevel(level);
     sceneMeshes = geom.meshes.concat(placed.meshes);
+    glDiag.stage = "resolve level animations";
+    levelAnimPlan = resolveLevelAnimations(level, rec, placementsData);
+    if(state.levelAnimLevelKey !== level.key){
+      /* New level: its clock starts at 0, like entering it. */
+      state.levelAnimLevelKey = level.key;
+      state.levelAnimTime = 0;
+    }
   }
   glDiag.stage = "build scene buffers";
-  buildScene3d(level, sceneMeshes, !!state.modelRec);
+  buildScene3d(level, sceneMeshes, !!state.modelRec, levelAnimPlan);
   frame3d(view3d.scene.robustBox);   /* bind-pose bounds */
   glDiag.stage = "setup animations";
   setupAnimations(level);
+  setupLevelAnimations();
 
   var s = view3d.scene.stats;
   var what = state.modelRec
@@ -3738,6 +4487,35 @@ function render3d(){
     notes.push(fmtNum(state.animUnmatched) + " animation" +
       (state.animUnmatched === 1 ? "" : "s") +
       " in this level belong to models that aren't in this level — not listed.");
+  if(!state.modelRec && levelAnimPlan){
+    var la = levelAnimPlan.stats;
+    if(levelAnimPlan.hasAny){
+      notes.push("Level animations: " +
+        fmtNum(la.texAnims) + " texture anim" +
+        (la.texAnims === 1 ? "" : "s") + ", " +
+        fmtNum(la.uvAnims) + " UV anim" +
+        (la.uvAnims === 1 ? "" : "s") + ", " +
+        fmtNum(la.idleModels) + " idle model" +
+        (la.idleModels === 1 ? "" : "s") +
+        (la.snacks
+          ? ", " + fmtNum(la.snacks) + " spinning Scooby Snack" +
+            (la.snacks === 1 ? "" : "s")
+          : "") +
+        " — all looping on one clock like in-game when the " +
+        "Level animations toggle is on; off is bind pose and " +
+        "original textures. Particle emitters aren't decoded " +
+        "yet, so those stay still.");
+    } else {
+      notes.push("No level animations decoded in this level " +
+        "(no texture/UV anims, idle models, or Scooby Snacks).");
+    }
+    if(s.levelAnimMissingFrames)
+      notes.push('<span class="warn">' +
+        fmtNum(s.levelAnimMissingFrames) +
+        " animated-texture frame(s) are missing from the loaded " +
+        "texture dictionaries — those materials keep their original " +
+        "texture.</span>");
+  }
   if(!state.modelRec){
     if(placementsData.error)
       notes.push('<span class="warn">Placements could not be decoded: ' +
@@ -3746,7 +4524,7 @@ function render3d(){
       notes.push("No DT_DYN_PROP_CONTAINER record in this level — " +
         "no placed objects to show.");
     else if(placementsData.stats.glos){
-      notes.push("Placed models (enemies, props) render in bind pose at " +
+      notes.push("Placed models (enemies, props) render at " +
         "their decoded position/orientation (" +
         fmtNum(s.placementMeshes) + " meshes, " +
         fmtNum(s.placementTris) + " triangles); " +
@@ -4042,7 +4820,10 @@ function focusPlacement(p){
   } else if(!p.collectible && !state.placements3d){
     state.placements3d = true; changed = true;
   }
-  if(changed) update3dToggles();
+  if(changed){
+    update3dToggles();
+    if(levelAnimActive()) applyLevelAnimPose(true);
+  }
   var focus = placementFocus(p);
   var cam = view3d.camera, mo = view3d.motion;
   cam.target = focus.target;
@@ -4061,6 +4842,7 @@ function focusSnack(snack){
   if(!state.collectibles3d){
     state.collectibles3d = true;
     update3dToggles();
+    if(levelAnimActive()) applyLevelAnimPose(true);
   }
   var radius = 1;
   if(snack.modelRec){
@@ -4161,9 +4943,10 @@ function groupVisible3d(g){
   return true;
 }
 
-function buildScene3d(level, meshes, animatable){
+function buildScene3d(level, meshes, animatable, levelAnimPlan){
   var gl = view3d.gl;
   disposeGroups3d();
+  view3d.levelAnimPlan = levelAnimPlan || null;
 
   var levelTex = new Map(), globalTex = new Map();
   level.textures.forEach(function(t){
@@ -4182,7 +4965,8 @@ function buildScene3d(level, meshes, animatable){
     missingNames:[], formB:0, skipped:0,
     placementMeshes:0, placementVerts:0, placementTris:0,
     collectibleMeshes:0, collectibleVerts:0, collectibleTris:0,
-    snackMeshes:0, shadowSkipped:0
+    snackMeshes:0, shadowSkipped:0,
+    dynamicMeshes:0, dynamicVerts:0, levelAnimMissingFrames:0
   };
   var boundNames = new Set(), missingNames = new Set();
   meshes.forEach(function(m){
@@ -4208,19 +4992,60 @@ function buildScene3d(level, meshes, animatable){
     /* Placed-object and collectible meshes batch separately from
        static/model meshes (same texture, own group) so the
        Placements / Collectibles toggles can skip them at draw/pick
-       time without rebuilding the scene. */
+       time without rebuilding the scene. Level animations split
+       batches further: a mesh whose material texture is animated
+       (class 44) or UV-transformed (class 103) on its instance
+       batches by (texture, anim resource) so the same texture
+       animated on one model stays still on another, while
+       instances sharing one anim resource share the batch (same
+       frame/matrix on the shared clock). Meshes whose geometry
+       moves (idle pose, snack spin) batch into dynamic groups so
+       only those buffers re-upload per frame. */
     key = (m.collectible ? "c:" : m.placement ? "p:" : "s:") + key;
-    if(!groups.has(key)) groups.set(key, {
-      key:key, texObj:texObj, missing:missing, textured:!!m.texture,
-      placement:!!m.placement, collectible:!!m.collectible,
-      meshes:[], vertCount:0, triCount:0,
-      bboxMin:[Infinity,Infinity,Infinity],
-      bboxMax:[-Infinity,-Infinity,-Infinity]
-    });
+    var animInfo = levelAnimInfoForMesh(levelAnimPlan, m);
+    var texAnim = null, uvAnim = null, dynamic = false;
+    if(animInfo){
+      if(m.texture){
+        var texKey = m.texture.toLowerCase();
+        texAnim = animInfo.texAnims.get(texKey) || null;
+        uvAnim = animInfo.uvAnims.get(texKey) || null;
+      }
+      dynamic = !!(animInfo.dynamic && (m.placement || m.collectible));
+    }
+    if(texAnim) key += "|ta:" + texAnim.key;
+    if(uvAnim) key += "|uv:" + uvAnim.key;
+    if(dynamic) key += "|dyn";
+    if(!groups.has(key)){
+      var group = {
+        key:key, texObj:texObj, missing:missing, textured:!!m.texture,
+        placement:!!m.placement, collectible:!!m.collectible,
+        texAnim:texAnim, uvAnim:uvAnim, dynamic:dynamic,
+        meshes:[], vertCount:0, triCount:0,
+        bboxMin:[Infinity,Infinity,Infinity],
+        bboxMax:[-Infinity,-Infinity,-Infinity]
+      };
+      if(texAnim){
+        /* Frame textures resolve now, upload on first use
+           (glTexture3d caches per texture object). */
+        group.texAnimFrames = new Map();
+        texAnim.anim.frames.forEach(function(frame){
+          var fk = frame.name.toLowerCase();
+          if(group.texAnimFrames.has(fk)) return;
+          var ft = levelTex.get(fk) || globalTex.get(fk) || null;
+          group.texAnimFrames.set(fk, ft);
+          if(!ft) stats.levelAnimMissingFrames++;
+        });
+      }
+      groups.set(key, group);
+    }
     var g = groups.get(key);
     g.meshes.push(m);
     g.vertCount += m.vertexCount;
     g.triCount += m.triangles.length / 3;
+    if(dynamic){
+      stats.dynamicMeshes++;
+      stats.dynamicVerts += m.vertexCount;
+    }
     if(m.collectible){
       if(m.snack) stats.snackMeshes++;
       stats.collectibleMeshes++; stats.collectibleVerts += m.vertexCount;
@@ -4250,7 +5075,8 @@ function buildScene3d(level, meshes, animatable){
     var mat = new Uint8Array(g.vertCount*4);
     var shade = new Float32Array(g.vertCount*2);  /* isModel, params[1] */
     var idx = new Uint32Array(g.triCount*3);
-    var vo = 0, io = 0, segments = animatable ? [] : null;
+    var vo = 0, io = 0;
+    var segments = (animatable || g.dynamic) ? [] : null;
     g.meshes.forEach(function(m){
       if(segments) segments.push({mesh:m, offset:vo});
       pos.set(m.pos, vo*3);
@@ -4317,20 +5143,22 @@ function buildScene3d(level, meshes, animatable){
       }
       vo += m.vertexCount;
     });
-    /* Model scenes keep bind-pose copies + per-mesh segments so
-       animation posing can rewrite pos/normal in place. posData is
-       kept for every group so double-click picking can raycast the
-       exact triangles on screen. */
+    /* Model scenes and level-animation dynamic groups keep
+       bind-pose copies + per-mesh segments so posing can rewrite
+       pos/normal in place (and restore bind pose exactly when the
+       toggle goes off). posData is kept for every group so
+       double-click picking can raycast the exact triangles on
+       screen, posed ones included. */
     g.segments = segments;
     g.posData = pos;
-    if(animatable){
+    if(animatable || g.dynamic){
       g.nrmData = nrm;
       g.bindPos = pos.slice(); g.bindNrm = nrm.slice();
     }
     g.posBuf = makeBuffer3d(gl.ARRAY_BUFFER, pos,
-      animatable ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+      (animatable || g.dynamic) ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     g.nrmBuf = makeBuffer3d(gl.ARRAY_BUFFER, nrm,
-      animatable ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+      (animatable || g.dynamic) ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     g.uvBuf = makeBuffer3d(gl.ARRAY_BUFFER, uv);
     g.colBuf = makeBuffer3d(gl.ARRAY_BUFFER, col);
     g.matBuf = makeBuffer3d(gl.ARRAY_BUFFER, mat);
@@ -4447,7 +5275,12 @@ function buildGlProgram(gl){
      on every context attempt even though context creation itself
      succeeded — the translator choked on that construction and
      emitted a bogus NaN. Do not reintroduce ternaries/mix() here;
-     keep the color math identical to vertexColorMultiplier. */
+     keep the color math identical to vertexColorMultiplier.
+     uUvMat/uUvTrans carry the class-103 UV matrix for the batch
+     being drawn (identity when no UV anim applies): the GX 2x4
+     tex matrix u' = a*u + b*v + tx, v' = c*u + d*v + ty, packed
+     as uUvMat = (a, b, c, d), uUvTrans = (tx, ty), applied to the
+     stored UVs exactly as the game applies it in game UV space. */
   var vs = [
     "attribute vec3 aPos;",
     "attribute vec3 aNormal;",
@@ -4457,13 +5290,18 @@ function buildGlProgram(gl){
     "attribute vec2 aShade;",
     "uniform mat4 uMVP;",
     "uniform mat4 uMV;",
+    "uniform vec4 uUvMat;",
+    "uniform vec2 uUvTrans;",
     "varying vec2 vUV;",
     "varying vec4 vColor;",
     "varying vec4 vMat;",
     "varying vec2 vShade;",
     "varying vec3 vNormal;",
     "void main() {",
-    "  vUV = aUV;",
+    "  vec2 uv = vec2(0.0, 0.0);",
+    "  uv.x = uUvMat.x * aUV.x + uUvMat.y * aUV.y + uUvTrans.x;",
+    "  uv.y = uUvMat.z * aUV.x + uUvMat.w * aUV.y + uUvTrans.y;",
+    "  vUV = uv;",
     "  vColor = aColor;",
     "  vMat = aMat;",
     "  vShade = aShade;",
@@ -4580,6 +5418,8 @@ function buildGlProgram(gl){
     aShade: gl.getAttribLocation(prog, "aShade"),
     uMVP: gl.getUniformLocation(prog, "uMVP"),
     uMV: gl.getUniformLocation(prog, "uMV"),
+    uUvMat: gl.getUniformLocation(prog, "uUvMat"),
+    uUvTrans: gl.getUniformLocation(prog, "uUvTrans"),
     uTex: gl.getUniformLocation(prog, "uTex"),
     uUseTex: gl.getUniformLocation(prog, "uUseTex"),
     uUseVC: gl.getUniformLocation(prog, "uUseVC"),
@@ -5084,8 +5924,10 @@ function pick3d(clientX, clientY){
     if(!groupVisible3d(g)) return;
     if(!g.posData || !g.indices) return;
     /* Animated poses can leave the bind-pose group bounds, and
-       models are small — only cull static level groups. */
-    if(!view3d.scene.animatable && isFinite(g.bboxMin[0]) &&
+       models are small — only cull static level groups (level-
+       animation dynamic groups pose outside their bind bounds). */
+    if(!view3d.scene.animatable && !g.dynamic &&
+       isFinite(g.bboxMin[0]) &&
        !rayHitsBox3d(eye, dir, g.bboxMin, g.bboxMax, bestT)) return;
     var pos = g.posData, idx = g.indices;
     for(var t=0;t<idx.length;t+=3){
@@ -5427,9 +6269,33 @@ function draw3d(){
     if(!groupVisible3d(g)) return;
     var useTex = state.showTextures3d && g.textured;
     gl.uniform1f(loc.uUseTex, useTex ? 1 : 0);
+    /* Level animations: bind the texture frame showing at the
+       level clock (uploaded on first use, cached), and the UV
+       matrix for this batch. Toggle off / model view: original
+       material texture and identity UV, the previous look. */
+    var texObj = g.texObj;
+    var uvMat = [1, 0, 0, 1], uvTrans = [0, 0];
+    if(state.levelAnim3d && !state.modelRec){
+      if(g.texAnim && g.texAnimFrames){
+        var frameName = textureFrameAt(g.texAnim.anim,
+                                       state.levelAnimTime);
+        var frameTex = frameName
+          ? g.texAnimFrames.get(frameName.toLowerCase()) : null;
+        if(frameTex) texObj = frameTex;
+      }
+      if(g.uvAnim){
+        var m = uvMatrixAt(g.uvAnim.group, state.levelAnimTime,
+                           g.uvAnim.anim.duration);
+        uvMat = [m[0], m[1], m[3], m[4]];
+        uvTrans = [m[2], m[5]];
+      }
+    }
+    if(loc.uUvMat) gl.uniform4f(loc.uUvMat,
+      uvMat[0], uvMat[1], uvMat[2], uvMat[3]);
+    if(loc.uUvTrans) gl.uniform2f(loc.uUvTrans, uvTrans[0], uvTrans[1]);
     gl.bindTexture(gl.TEXTURE_2D,
       !useTex ? view3d.whiteTex
-              : g.texObj ? glTexture3d(g.texObj) : view3d.checkerTex);
+              : texObj ? glTexture3d(texObj) : view3d.checkerTex);
     bindAttrib3d(loc.aPos, g.posBuf, 3, gl.FLOAT, false);
     bindAttrib3d(loc.aNormal, g.nrmBuf, 3, gl.FLOAT, false);
     bindAttrib3d(loc.aUV, g.uvBuf, 2, gl.FLOAT, false);
