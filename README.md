@@ -2,6 +2,8 @@
 
 Let's you view levels, animations and textures for **Scooby-Doo! Unmasked** and **Scaler**.
 
+Named after the Planetarium level in Scooby-Doo! Unmasked.
+
 **Live page:** https://deathmaster001.github.io/Planetarium/
 
 ## How it works
