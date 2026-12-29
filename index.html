@@ -268,6 +268,14 @@
   .view3d-wrap canvas:focus{outline:2px solid var(--teal); outline-offset:-2px}
   .view3d-note{color:var(--dim); font-size:13px; margin:10px 2px 0; line-height:1.55}
   .view3d-note .warn{color:var(--red)}
+  .gl-diag{
+    display:block; font-family:var(--mono); font-size:11.5px; line-height:1.6;
+    color:var(--dim); background:var(--bg2); border:1px solid var(--line-soft);
+    border-radius:9px; padding:10px 12px; margin:10px 0 0;
+    white-space:pre-wrap; word-break:break-word; text-align:left;
+  }
+  .gl-retry-row{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0 0}
+  .gl-retry-row .hint{color:var(--faint); font-size:12.5px}
   .view3d-help-btn{
     position:absolute; top:10px; right:10px; z-index:6;
     min-height:36px; padding:6px 13px; border-radius:999px;
@@ -2737,14 +2745,32 @@ function renderContent(){
        never break file/folder loading or the other tabs. */
     try{ render3d(); }
     catch(err){
+      /* An exception after WebGL started (scene buffers, placements,
+         draw) is a scene failure, not "WebGL unavailable" — say
+         which stage threw so the regression is identifiable. */
       console.warn("Planetarium 3D:", err);
-      try{ destroy3d(); }catch(e2){}
-      $("scopeLine").innerHTML = "<b>3D</b> — WebGL unavailable.";
+      glDiag.reason = glErrorText(err);
+      glDiagNote("exception at stage '" + glDiag.stage + "': " +
+                 glErrorText(err));
+      try{ destroy3d(); }catch(e2){
+        glDiagNote("destroy3d after failure also threw: " +
+                   glErrorText(e2));
+      }
+      var initFailed = glDiag.stage.indexOf("init WebGL") === 0;
+      $("scopeLine").innerHTML = "<b>3D</b> — " +
+        (initFailed ? "WebGL unavailable."
+                    : "3D scene failed (" + esc(glDiag.stage) + ").");
       $("content").innerHTML =
-        '<div class="no-results">The 3D view could not start (' +
-        esc(err && err.message ? err.message : err) +
-        '). Your loaded files are fine — Textures and Level records ' +
-        'still work.</div>';
+        '<div class="no-results" style="text-align:left">' +
+        '<div class="view3d-note" id="view3dNote"></div></div>';
+      show3dUnavailable(
+        (initFailed
+          ? "WebGL could not start: "
+          : "WebGL started, but building the 3D scene failed at '" +
+            glDiag.stage + "': ") +
+        glErrorText(err) +
+        ". Your loaded files are fine — Textures and Level " +
+        "records still work.");
     }
   }
 }
@@ -2947,53 +2973,224 @@ $("flipToggle").addEventListener("click", function(){
 
 var view3d = null;   /* {canvas, gl, prog, loc, groups, camera, ...} */
 
-/* ONE persistent canvas + WebGL context for the whole page session.
-   destroy3d() must never loseContext() it or swap in a fresh canvas:
-   a lost context stays lost on that canvas, and churning new
-   canvases/contexts on every tab switch exhausts the browser's
-   context budget — both surface as "WebGL unavailable" when the
-   user reopens a folder or returns to the 3D tab. Tab switches and
-   close/reopen only dispose scene buffers/textures (destroy3d);
-   the context, program, and white/checker textures live here. */
-var glShared = null; /* {canvas, gl, isGL2, prog, loc, whiteTex, checkerTex} */
+/* ONE persistent canvas + WebGL context while it is healthy:
+   destroy3d() must never loseContext() it or swap in a fresh canvas
+   on tab switches / close-reopen, or the browser context budget is
+   exhausted. BUT a canvas whose context creation failed, whose
+   context was lost, or whose shader/program failed is poisoned:
+   getContext() on it keeps returning null / the same lost context
+   (and a failed webgl2 request can lock the canvas out of webgl1).
+   Reusing such a canvas forever is exactly how "WebGL unavailable"
+   stuck after the persistent-context change. So: healthy context
+   is reused; failed/lost canvas is discarded entirely and the next
+   attempt gets a brand-new canvas element (see init3d). */
+var glShared = null; /* {canvas, gl, isGL2, prog, loc, whiteTex,
+                        checkerTex, failed, lost, contextType} */
 
-function ensureGlCanvas(){
-  if(glShared && glShared.canvas) return glShared.canvas;
+/* Diagnostics for the unavailable state: stage + every attempt and
+   its exact failure (getContext null, creation-error status,
+   context lost, missing extension, shader compile log, program
+   link log, attribute location -1, exception message), shown in
+   small mono text under the 3D note so it can be screenshotted. */
+var glInitCount = 0;
+var glDiag = {stage:"not started", reason:"", contextType:"",
+              canvasSize:"", attempts:[], pending:[]};
+function glDiagReset(stage){
+  glDiag.stage = stage; glDiag.reason = ""; glDiag.contextType = "";
+  glDiag.canvasSize = "";
+  glDiag.attempts = glDiag.pending; glDiag.pending = [];
+}
+function glDiagNote(msg){
+  msg = String(msg);
+  if(msg.length > 600) msg = msg.slice(0, 600) + "…";
+  glDiag.attempts.push(msg);
+  console.warn("Planetarium 3D:", msg);
+}
+function glDiagPending(msg){ glDiag.pending.push(String(msg)); }
+function glErrorText(err){
+  if(!err) return "unknown error";
+  return (err.name ? err.name + ": " : "") +
+         (err.message ? err.message : String(err));
+}
+function glDiagText(){
+  var lines = ["Planetarium 3D diagnostics (init #" + glInitCount + ")",
+    "stage: " + glDiag.stage];
+  if(glDiag.reason) lines.push("reason: " + glDiag.reason);
+  if(glDiag.contextType) lines.push("context: " + glDiag.contextType);
+  if(glDiag.canvasSize) lines.push("canvas: " + glDiag.canvasSize);
+  if(glDiag.attempts.length){
+    lines.push("attempts:");
+    glDiag.attempts.forEach(function(a){ lines.push("- " + a); });
+  }
+  if(typeof navigator !== "undefined" && navigator.userAgent)
+    lines.push("browser: " + navigator.userAgent);
+  return lines.join("\n");
+}
+
+function makeGlCanvas(){
   var canvas = document.createElement("canvas");
   canvas.id = "glCanvas";
+  /* Non-zero drawing buffer from birth: a 0-sized canvas can make
+     context creation / first draw fail on some drivers. CSS sizes
+     it to the wrapper; draw3d resizes the buffer to match. */
+  canvas.width = 960; canvas.height = 540;
   canvas.tabIndex = 0;
   canvas.setAttribute("aria-label",
     "3D view. Drag to orbit, scroll to zoom, right-drag or shift-drag " +
     "to pan, W A S D to fly, Q and E for down and up, F to frame all.");
+  canvas.addEventListener("webglcontextcreationerror", function(e){
+    canvas._glCreationError =
+      (e && e.statusMessage) ? e.statusMessage : "creation error";
+  });
   canvas.addEventListener("webglcontextlost", function(e){
+    /* Ignore events from discarded attempt/retry canvases. */
+    if(canvas._discarded || !glShared || glShared.canvas !== canvas)
+      return;
     /* preventDefault lets the browser restore the context instead
        of leaving it permanently lost. */
     e.preventDefault();
     stopAnimLoop();
     stopCameraLoop();
-    if(glShared){
-      /* Program/textures/buffers are invalid after a loss; they are
-         rebuilt by init3d on restore. The canvas + context survive. */
-      glShared.prog = null; glShared.loc = null;
-      glShared.whiteTex = null; glShared.checkerTex = null;
-    }
+    /* Program/textures/buffers are invalid after a loss. If no
+       restore event follows, init3d/retry discards this canvas —
+       getContext() on it would only hand back the lost context. */
+    glShared.prog = null; glShared.loc = null;
+    glShared.whiteTex = null; glShared.checkerTex = null;
+    glShared.lost = true;
     view3d = null;
+    glDiag.stage = "context lost";
+    glDiag.reason = "WebGL context was lost (GPU reset, driver " +
+      "reset, or too many live contexts) and has not been restored";
+    glDiagNote("webglcontextlost on the live canvas");
     if(state.tab === "3d"){
-      var note = $("view3dNote");
-      if(note) note.textContent =
-        "The WebGL context was lost (GPU reset or too many contexts). " +
-        "Waiting for the browser to restore it — your loaded files, " +
-        "Textures, and Level records are unaffected.";
       var scope = $("scopeLine");
-      if(scope) scope.innerHTML = "<b>3D</b> — WebGL context lost, restoring…";
+      if(scope) scope.innerHTML =
+        "<b>3D</b> — WebGL context lost.";
+      show3dUnavailable(
+        "The WebGL context was lost (GPU reset or too many " +
+        "contexts). The browser may restore it on its own; if it " +
+        "doesn't, Retry 3D builds a brand-new canvas and context. " +
+        "Your loaded files, Textures, and Level records are " +
+        "unaffected.");
     }
   });
   canvas.addEventListener("webglcontextrestored", function(){
+    if(canvas._discarded || !glShared || glShared.canvas !== canvas)
+      return;
+    glShared.lost = false;
+    glDiagPending("webglcontextrestored; rebuilding program");
     if(state.tab === "3d" && state.levels.size) render3d();
   });
-  glShared = {canvas:canvas, gl:null, isGL2:false, prog:null, loc:null,
-              whiteTex:null, checkerTex:null};
   return canvas;
+}
+
+/* Exactly one #glCanvas may exist: a stale element left in rebuilt
+   DOM would shadow the live one (duplicate id) and confuse sizing. */
+function removeDuplicateGlCanvases(keep){
+  var all = document.querySelectorAll("#glCanvas");
+  Array.prototype.forEach.call(all, function(el){
+    if(el !== keep && el.parentNode) el.parentNode.removeChild(el);
+  });
+}
+function insertGlCanvas(canvas){
+  var wrap = $("view3dWrap");
+  removeDuplicateGlCanvases(canvas);
+  canvas.style.display = "";
+  if(wrap && canvas.parentNode !== wrap)
+    wrap.insertBefore(canvas, wrap.firstChild);
+  /* Inserted (and sized by CSS) before getContext is called. */
+  glDiag.canvasSize = "buffer " + canvas.width + "×" + canvas.height +
+    ", client " + (canvas.clientWidth || 0) + "×" +
+    (canvas.clientHeight || 0) +
+    (canvas.parentNode ? ", in DOM" : ", NOT in DOM");
+  if(wrap && (!canvas.clientWidth || !canvas.clientHeight))
+    glDiagNote("canvas client size is 0 at context creation (" +
+               glDiag.canvasSize + ")");
+  return canvas;
+}
+
+/* Discard a failed/lost canvas for good: remove the element and, if
+   a context was created on it, lose it explicitly so failed
+   attempts don't eat the browser's live-context budget. Never call
+   this on the healthy persistent canvas except from Retry. */
+function discardGlCanvas(canvas, gl){
+  if(!canvas) return;
+  canvas._discarded = true;
+  if(canvas.parentNode) canvas.parentNode.removeChild(canvas);
+  canvas.id = "";
+  if(gl && !gl.isContextLost()){
+    try{
+      var ext = gl.getExtension("WEBGL_lose_context");
+      if(ext) ext.loseContext();
+    }catch(err){ /* freeing is best-effort */ }
+  }
+}
+function discardGlShared(reason){
+  if(!glShared) return;
+  glDiagPending("discarding canvas/context: " + reason);
+  var canvas = glShared.canvas, gl = glShared.gl;
+  glShared = null;
+  if(view3d && view3d.canvas === canvas) view3d = null;
+  discardGlCanvas(canvas, gl);
+}
+
+function ensureGlCanvas(){
+  if(glShared && glShared.canvas && !glShared.failed &&
+     !glShared.lost &&
+     !(glShared.gl && glShared.gl.isContextLost()))
+    return glShared.canvas;
+  if(glShared)
+    discardGlShared(glShared.lost ||
+      (glShared.gl && glShared.gl.isContextLost())
+        ? "existing context is lost"
+        : "existing canvas previously failed");
+  var canvas = makeGlCanvas();
+  glShared = {canvas:canvas, gl:null, isGL2:false, prog:null,
+              loc:null, whiteTex:null, checkerTex:null,
+              failed:false, lost:false, contextType:""};
+  return canvas;
+}
+
+/* Unavailable state: plain explanation + Retry 3D (brand-new canvas)
+   + mono diagnostics. Used for init failure, context loss, and
+   scene-build exceptions (which are NOT "WebGL unavailable"). */
+function show3dUnavailable(explanation){
+  var note = $("view3dNote");
+  if(!note) return false;
+  note.innerHTML = "";
+  var msg = document.createElement("div");
+  msg.textContent = explanation;
+  note.appendChild(msg);
+  var row = document.createElement("div");
+  row.className = "gl-retry-row";
+  var btn = document.createElement("button");
+  btn.type = "button"; btn.className = "btn"; btn.id = "retry3dBtn";
+  btn.textContent = "Retry 3D";
+  btn.addEventListener("click", function(){
+    btn.disabled = true; btn.textContent = "Retrying…";
+    retry3d();
+  });
+  var hint = document.createElement("span");
+  hint.className = "hint";
+  hint.textContent = "Retry uses a brand-new canvas and context. " +
+    "If it still fails, screenshot the diagnostics below.";
+  row.appendChild(btn); row.appendChild(hint);
+  note.appendChild(row);
+  var diag = document.createElement("code");
+  diag.className = "gl-diag";
+  diag.textContent = glDiagText();
+  note.appendChild(diag);
+  return true;
+}
+function retry3d(){
+  glDiagPending("Retry 3D pressed");
+  try{ destroy3d(); }catch(err){
+    glDiagPending("destroy3d before retry failed: " +
+                  glErrorText(err));
+  }
+  discardGlShared("manual Retry 3D");
+  view3d = null;
+  if(state.tab === "3d") render3d(); else renderContent();
 }
 
 function update3dToggles(){
@@ -3438,7 +3635,7 @@ function render3d(){
         "</dl></div>" +
       '<div class="view3d-focus-hint" aria-hidden="true">Click view to focus — WASD to fly</div>' +
       "</div>" +
-      '<p class="view3d-note" id="view3dNote"></p>' +
+      '<div class="view3d-note" id="view3dNote"></div>' +
       '<section class="placements-panel" id="placementsPanel" hidden>' +
         '<div class="placements-head"><h3>Placed objects</h3>' +
         '<span class="placements-count" id="placementsCount"></span>' +
@@ -3449,20 +3646,23 @@ function render3d(){
           'role="group" aria-label="Filter placed objects by collectible type"></div>' +
         '<div class="placements-list" id="placementsList"></div>' +
       "</section>";
-    /* Reuse the one persistent canvas/context (see glShared) —
-       moving the same element into the fresh wrapper. */
+    /* Reuse the healthy persistent canvas/context (see glShared);
+       init3d itself discards/replaces a failed or lost canvas and
+       auto-retries on fresh canvases before giving up. */
     var glCanvas = ensureGlCanvas();
-    glCanvas.style.display = "";
-    $("view3dWrap").insertBefore(glCanvas, $("view3dWrap").firstChild);
+    insertGlCanvas(glCanvas);
     if(!init3d(glCanvas)){
       setupAnimations(null);
-      glCanvas.style.display = "none";
-      $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — WebGL unavailable.";
-      $("view3dNote").textContent =
-        "This browser could not create a WebGL context, so the 3D view " +
-        "cannot render. Your loaded files are fine — Textures and Level " +
-        "records still work. If 3D worked before, closing other WebGL " +
-        "tabs or restarting the browser usually frees a context.";
+      $("view3dWrap").hidden = true;
+      if($("placementsPanel")) $("placementsPanel").hidden = true;
+      $("scopeLine").innerHTML = "<b>" + esc(level.name) +
+        "</b> — WebGL unavailable.";
+      show3dUnavailable(
+        "This browser could not create a working WebGL context " +
+        "after trying fresh canvases, so the 3D view cannot " +
+        "render. Your loaded files are fine — Textures and Level " +
+        "records still work. If 3D worked before in this browser, " +
+        "the diagnostics below say exactly which step now fails.");
       $("controlsHelpBtn").hidden = true;
       return;
     }
@@ -3470,6 +3670,7 @@ function render3d(){
     attachPlacementsPanel();
   }
   view3d.models = models;
+  glDiag.stage = "resolve placements";
   var placementsData = resolveLevelPlacements(level);
   view3d.level = level;
   view3d.placementsData = placementsData;
@@ -3481,8 +3682,10 @@ function render3d(){
     placed = placedMeshesForLevel(level);
     sceneMeshes = geom.meshes.concat(placed.meshes);
   }
+  glDiag.stage = "build scene buffers";
   buildScene3d(level, sceneMeshes, !!state.modelRec);
   frame3d(view3d.scene.robustBox);   /* bind-pose bounds */
+  glDiag.stage = "setup animations";
   setupAnimations(level);
 
   var s = view3d.scene.stats;
@@ -3609,8 +3812,11 @@ function render3d(){
     }
   }
   $("view3dNote").innerHTML = notes.join(" ");
+  glDiag.stage = "update placements panel";
   updatePlacementsPanel();
+  glDiag.stage = "draw";
   draw3d();
+  glDiag.stage = "ready";
 }
 
 /* ---------- placed objects panel ---------- */
@@ -4078,13 +4284,19 @@ function buildScene3d(level, meshes, animatable){
       else for(i=0;i<m.vertexCount;i++){
         col[(vo+i)*4] = col[(vo+i)*4+1] = col[(vo+i)*4+2] = col[(vo+i)*4+3] = 255;
       }
+      /* Defensive: a mesh without material data must not throw
+         here and take the whole 3D view down as "unavailable". */
+      var mc = m.materialColor || [255,255,255,255];
+      var mp1 = (m.materialParams &&
+                 isFinite(m.materialParams[1]))
+        ? m.materialParams[1] : 0.8;
       for(i=0;i<m.vertexCount;i++){
         shade[(vo+i)*2] = m.isModel ? 1 : 0;
-        shade[(vo+i)*2+1] = (m.materialParams ? m.materialParams[1] : 0.8);
-        mat[(vo+i)*4] = m.materialColor[0];
-        mat[(vo+i)*4+1] = m.materialColor[1];
-        mat[(vo+i)*4+2] = m.materialColor[2];
-        mat[(vo+i)*4+3] = m.materialColor[3];
+        shade[(vo+i)*2+1] = mp1;
+        mat[(vo+i)*4] = mc[0];
+        mat[(vo+i)*4+1] = mc[1];
+        mat[(vo+i)*4+2] = mc[2];
+        mat[(vo+i)*4+3] = mc[3];
       }
       for(i=0;i<m.triangles.length;i++) idx[io++] = m.triangles[i] + vo;
       for(i=0;i<m.vertexCount;i++){
@@ -4191,41 +4403,38 @@ function freshView3d(canvas, gl, isGL2, prog, loc){
   };
 }
 function finishInit3d(canvas){
-  /* Camera listeners attach once per persistent canvas — attaching
-     again on every return to 3D would multiply every gesture. */
+  /* Camera listeners attach once per canvas — attaching again on
+     every return to 3D would multiply every gesture. A failure
+     here (camera wiring, ResizeObserver) must not be reported as
+     "WebGL unavailable": the context/program are already live. */
   if(!canvas._cameraWired){
-    canvas._cameraWired = true;
-    attachCamera3d(canvas);
+    try{
+      attachCamera3d(canvas);
+      canvas._cameraWired = true;
+    }catch(err){
+      glDiagNote("camera wiring failed (3D still renders): " +
+                 glErrorText(err));
+    }
   }
-  if(window.ResizeObserver){
-    view3d.resizeObs = new ResizeObserver(function(){ draw3d(); });
-    view3d.resizeObs.observe(canvas.parentNode);
+  try{
+    if(window.ResizeObserver){
+      view3d.resizeObs = new ResizeObserver(function(){ draw3d(); });
+      view3d.resizeObs.observe(canvas.parentNode || canvas);
+    }
+  }catch(err){
+    glDiagNote("ResizeObserver failed (3D still renders): " +
+               glErrorText(err));
   }
   return true;
 }
 
-function init3d(canvas){
-  try{
-  /* Reuse the persistent context/program when they are still live
-     (the normal tab-switch / close-reopen path). */
-  if(glShared && glShared.canvas === canvas && glShared.gl &&
-     glShared.prog && !glShared.gl.isContextLost()){
-    view3d = freshView3d(canvas, glShared.gl, glShared.isGL2,
-                         glShared.prog, glShared.loc);
-    view3d.whiteTex = glShared.whiteTex;
-    view3d.checkerTex = glShared.checkerTex;
-    return finishInit3d(canvas);
-  }
-  var gl = (glShared && glShared.canvas === canvas && glShared.gl &&
-            !glShared.gl.isContextLost())
-    ? glShared.gl
-    : canvas.getContext("webgl2", {antialias:true}) ||
-      canvas.getContext("webgl", {antialias:true});
-  if(!gl) return false;
-  var isGL2 = typeof WebGL2RenderingContext !== "undefined" &&
-              gl instanceof WebGL2RenderingContext;
-  if(!isGL2 && !gl.getExtension("OES_element_index_uint")) return false;
-
+/* Compile/link the one shader program. Throws with the exact
+   compile/link log, or the name of any attribute the driver
+   optimized out (location -1) — a -1 reaching
+   enableVertexAttribArray throws in some browsers, so a program
+   missing aMat/aShade/etc. is rejected here, where the next
+   context attempt (webgl1 vs webgl2) may compile it cleanly. */
+function buildGlProgram(gl){
   var vs =
     "attribute vec3 aPos; attribute vec3 aNormal; attribute vec2 aUV;" +
     "attribute vec4 aColor; attribute vec4 aMat; attribute vec2 aShade;" +
@@ -4271,23 +4480,29 @@ function init3d(canvas){
     " }" +
     " col.a=(uWire>0.5)?1.0:col.a*((uUseVC>0.5)?vColor.a:1.0);" +
     " gl_FragColor=col; }";
-  function shader(type, src){
-    var s = gl.createShader(type);
-    gl.shaderSource(s, src); gl.compileShader(s);
-    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS))
-      console.warn("Planetarium 3D shader:", gl.getShaderInfoLog(s));
-    return s;
+  function shader(type, src, label){
+    var sh = gl.createShader(type);
+    if(!sh) throw new Error(label + " shader: createShader returned null");
+    gl.shaderSource(sh, src); gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+      var log = "";
+      try{ log = gl.getShaderInfoLog(sh) || ""; }catch(e){}
+      throw new Error(label + " shader compile failed" +
+                      (log ? ": " + log : " (no info log)"));
+    }
+    return sh;
   }
   var prog = gl.createProgram();
-  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
-  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  if(!prog) throw new Error("createProgram returned null");
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs, "vertex"));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs, "fragment"));
   gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog, gl.LINK_STATUS)){
-    console.warn("Planetarium 3D link:", gl.getProgramInfoLog(prog));
-    return false;
+    var linkLog = "";
+    try{ linkLog = gl.getProgramInfoLog(prog) || ""; }catch(e){}
+    throw new Error("program link failed" +
+                    (linkLog ? ": " + linkLog : " (no info log)"));
   }
-
-  view3d = freshView3d(canvas, gl, isGL2, prog, null);
   var loc = {
     aPos: gl.getAttribLocation(prog, "aPos"),
     aNormal: gl.getAttribLocation(prog, "aNormal"),
@@ -4304,15 +4519,176 @@ function init3d(canvas){
     uLighting: gl.getUniformLocation(prog, "uLighting"),
     uLightLevel: gl.getUniformLocation(prog, "uLightLevel")
   };
-  view3d.loc = loc;
+  var missing = ["aPos","aNormal","aUV","aColor","aMat","aShade"]
+    .filter(function(name){ return loc[name] === null ||
+                                   loc[name] < 0; });
+  if(missing.length)
+    throw new Error("attribute location -1 for " +
+                    missing.join(", ") +
+                    " (driver optimized it out)");
+  return {prog:prog, loc:loc};
+}
+
+/* One context attempt on one canvas. Every attempt gets its own
+   canvas: a failed getContext (or a webgl2 request on a webgl1-only
+   setup) can lock that canvas to the failed mode, so falling back
+   webgl2 -> webgl or antialias true -> false on the SAME canvas
+   often returns null even when a fresh canvas would succeed.
+   Throws an Error naming the exact step; err._gl carries any
+   created context so the caller can free it. */
+function tryGlAttempt(canvas, spec){
+  var label = spec.type + " antialias:" + spec.attrs.antialias +
+    (spec.attrs.failIfMajorPerformanceCaveat === false
+      ? " failIfMajorPerformanceCaveat:false" : "");
+  var gl = null;
+  try{
+    gl = canvas.getContext(spec.type, spec.attrs);
+  }catch(err){
+    throw new Error(label + " getContext threw: " +
+                    glErrorText(err));
+  }
+  if(!gl)
+    throw new Error(label + " getContext returned null" +
+      (canvas._glCreationError
+        ? " (webglcontextcreationerror: " +
+          canvas._glCreationError + ")" : ""));
+  try{
+    if(gl.isContextLost())
+      throw new Error(label + " context was immediately lost");
+    var isGL2 = spec.type === "webgl2" ||
+      (typeof WebGL2RenderingContext !== "undefined" &&
+       gl instanceof WebGL2RenderingContext);
+    if(!isGL2 && !gl.getExtension("OES_element_index_uint"))
+      throw new Error(label +
+        " context created but OES_element_index_uint is missing" +
+        " (32-bit indices unsupported)");
+    var built = buildGlProgram(gl);
+    return {gl:gl, isGL2:isGL2, prog:built.prog, loc:built.loc,
+            label:label};
+  }catch(err){
+    err._gl = gl;
+    err.message = label + ": " + err.message;
+    throw err;
+  }
+}
+
+function adoptGlContext(canvas, result){
+  view3d = freshView3d(canvas, result.gl, result.isGL2,
+                       result.prog, result.loc);
   view3d.whiteTex = solidTexture3d([255,255,255,255]);
   view3d.checkerTex = checkerTexture3d();
-  /* Persist for reuse across tab switches / close-reopen. */
-  glShared = {canvas:canvas, gl:gl, isGL2:isGL2, prog:prog, loc:loc,
-              whiteTex:view3d.whiteTex, checkerTex:view3d.checkerTex};
+  glShared = {canvas:canvas, gl:result.gl, isGL2:result.isGL2,
+              prog:result.prog, loc:result.loc,
+              whiteTex:view3d.whiteTex,
+              checkerTex:view3d.checkerTex,
+              failed:false, lost:false,
+              contextType:result.label};
+  glDiag.contextType = result.label;
+  glDiag.stage = "WebGL ready";
+  glDiag.reason = "";
   return finishInit3d(canvas);
+}
+
+function init3d(firstCanvas){
+  glInitCount++;
+  glDiagReset("init WebGL");
+  try{
+    /* Healthy persistent context: reuse it (normal tab-switch /
+       close-reopen path). */
+    if(glShared && glShared.canvas && glShared.gl && glShared.prog &&
+       glShared.loc && !glShared.lost &&
+       !glShared.gl.isContextLost()){
+      glDiagNote("reusing live " +
+                 (glShared.contextType || "WebGL") + " context");
+      glDiag.canvasSize = "buffer " + glShared.canvas.width + "×" +
+        glShared.canvas.height + ", client " +
+        (glShared.canvas.clientWidth || 0) + "×" +
+        (glShared.canvas.clientHeight || 0);
+      view3d = freshView3d(glShared.canvas, glShared.gl,
+                           glShared.isGL2, glShared.prog,
+                           glShared.loc);
+      view3d.whiteTex = glShared.whiteTex || solidTexture3d([255,255,255,255]);
+      view3d.checkerTex = glShared.checkerTex || checkerTexture3d();
+      glShared.whiteTex = view3d.whiteTex;
+      glShared.checkerTex = view3d.checkerTex;
+      glDiag.contextType = glShared.contextType || "";
+      glDiag.stage = "WebGL ready";
+      return finishInit3d(glShared.canvas);
+    }
+    /* Live context, no program (context was restored, or program
+       build failed earlier): rebuild the program on it first. */
+    if(glShared && glShared.canvas && glShared.gl &&
+       !glShared.lost && !glShared.gl.isContextLost()){
+      try{
+        var rebuilt = buildGlProgram(glShared.gl);
+        glDiagNote("rebuilt program on live context after restore");
+        return adoptGlContext(glShared.canvas, {
+          gl:glShared.gl, isGL2:glShared.isGL2,
+          prog:rebuilt.prog, loc:rebuilt.loc,
+          label:glShared.contextType || "restored context"});
+      }catch(err){
+        glDiagNote("program rebuild on live context failed: " +
+                   glErrorText(err) +
+                   " — discarding canvas, trying fresh ones");
+        discardGlShared("program rebuild failed");
+        firstCanvas = null;
+      }
+    }
+    /* Lost context with no restore: never getContext() that canvas
+       again (it hands back the same lost context); discard it. */
+    if(glShared && glShared.canvas &&
+       (glShared.lost ||
+        (glShared.gl && glShared.gl.isContextLost()))){
+      glDiagNote("existing context is lost with no restore; " +
+                 "discarding its canvas instead of reusing it");
+      discardGlShared("context lost, no restore");
+      firstCanvas = null;
+    }
+
+    var specs = [
+      {type:"webgl2", attrs:{antialias:true}},
+      {type:"webgl",  attrs:{antialias:true}},
+      {type:"webgl2", attrs:{antialias:false}},
+      {type:"webgl",  attrs:{antialias:false}},
+      {type:"webgl2", attrs:{antialias:false,
+                             failIfMajorPerformanceCaveat:false}},
+      {type:"webgl",  attrs:{antialias:false,
+                             failIfMajorPerformanceCaveat:false}}
+    ];
+    var lastError = null;
+    for(var i=0;i<specs.length;i++){
+      /* First attempt may use the just-created canvas; every retry
+         (auto-retry included) is a brand-new canvas element. */
+      var canvas = (i === 0 && firstCanvas &&
+                    !firstCanvas._discarded)
+        ? firstCanvas : makeGlCanvas();
+      insertGlCanvas(canvas);
+      glShared = {canvas:canvas, gl:null, isGL2:false, prog:null,
+                  loc:null, whiteTex:null, checkerTex:null,
+                  failed:false, lost:false, contextType:""};
+      try{
+        var result = tryGlAttempt(canvas, specs[i]);
+        glDiagNote(result.label + ": OK");
+        return adoptGlContext(canvas, result);
+      }catch(err){
+        lastError = err;
+        glDiagNote(glErrorText(err));
+        glShared = null;
+        view3d = null;
+        discardGlCanvas(canvas, err._gl || null);
+      }
+    }
+    glDiag.stage = "init WebGL failed";
+    glDiag.reason = "all " + specs.length +
+      " fresh-canvas context attempts failed; last: " +
+      (lastError ? glErrorText(lastError) : "unknown");
+    view3d = null;
+    glShared = null;
+    return false;
   }catch(err){
-    console.warn("Planetarium 3D init:", err);
+    glDiag.stage = "init WebGL failed";
+    glDiag.reason = glErrorText(err);
+    glDiagNote("init3d exception: " + glErrorText(err));
     view3d = null;
     return false;
   }
@@ -5013,6 +5389,13 @@ function draw3d(){
   });
 }
 function bindAttrib3d(loc, buf, size, type, normalized){
+  /* Attribute location -1 (optimized out by the driver) must never
+     reach enableVertexAttribArray/vertexAttribPointer: some
+     browsers throw on -1, which used to surface as a generic
+     "WebGL unavailable" from the draw path. init3d already
+     rejects programs with missing attributes; this is the belt
+     to that braces. */
+  if(loc === null || loc === undefined || loc < 0 || !buf) return;
   var gl = view3d.gl;
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.enableVertexAttribArray(loc);
