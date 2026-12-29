@@ -2464,7 +2464,11 @@ function loadItems(items, label){
     return;
   }
   setBusy("Parsing " + fmtNum(relevant.length) + " files" + (label ? " from " + label : "") + "…");
-  ingestList(relevant).then(finishLoad);
+  ingestList(relevant).then(finishLoad).catch(function(err){
+    console.warn("Planetarium load:", err);
+    setBusy("Could not finish loading those files: " +
+      (err && err.message ? err.message : err));
+  });
 }
 
 /* ---------- pickers ---------- */
@@ -2728,7 +2732,21 @@ function renderContent(){
     : "Search class, label, or instance id…";
   if(isTex) renderTextures();
   else if(isRec) renderRecords();
-  else render3d();
+  else {
+    /* A 3D failure (no WebGL, lost context, decode surprise) must
+       never break file/folder loading or the other tabs. */
+    try{ render3d(); }
+    catch(err){
+      console.warn("Planetarium 3D:", err);
+      try{ destroy3d(); }catch(e2){}
+      $("scopeLine").innerHTML = "<b>3D</b> — WebGL unavailable.";
+      $("content").innerHTML =
+        '<div class="no-results">The 3D view could not start (' +
+        esc(err && err.message ? err.message : err) +
+        '). Your loaded files are fine — Textures and Level records ' +
+        'still work.</div>';
+    }
+  }
 }
 
 function scopeLabel(){
@@ -2929,6 +2947,55 @@ $("flipToggle").addEventListener("click", function(){
 
 var view3d = null;   /* {canvas, gl, prog, loc, groups, camera, ...} */
 
+/* ONE persistent canvas + WebGL context for the whole page session.
+   destroy3d() must never loseContext() it or swap in a fresh canvas:
+   a lost context stays lost on that canvas, and churning new
+   canvases/contexts on every tab switch exhausts the browser's
+   context budget — both surface as "WebGL unavailable" when the
+   user reopens a folder or returns to the 3D tab. Tab switches and
+   close/reopen only dispose scene buffers/textures (destroy3d);
+   the context, program, and white/checker textures live here. */
+var glShared = null; /* {canvas, gl, isGL2, prog, loc, whiteTex, checkerTex} */
+
+function ensureGlCanvas(){
+  if(glShared && glShared.canvas) return glShared.canvas;
+  var canvas = document.createElement("canvas");
+  canvas.id = "glCanvas";
+  canvas.tabIndex = 0;
+  canvas.setAttribute("aria-label",
+    "3D view. Drag to orbit, scroll to zoom, right-drag or shift-drag " +
+    "to pan, W A S D to fly, Q and E for down and up, F to frame all.");
+  canvas.addEventListener("webglcontextlost", function(e){
+    /* preventDefault lets the browser restore the context instead
+       of leaving it permanently lost. */
+    e.preventDefault();
+    stopAnimLoop();
+    stopCameraLoop();
+    if(glShared){
+      /* Program/textures/buffers are invalid after a loss; they are
+         rebuilt by init3d on restore. The canvas + context survive. */
+      glShared.prog = null; glShared.loc = null;
+      glShared.whiteTex = null; glShared.checkerTex = null;
+    }
+    view3d = null;
+    if(state.tab === "3d"){
+      var note = $("view3dNote");
+      if(note) note.textContent =
+        "The WebGL context was lost (GPU reset or too many contexts). " +
+        "Waiting for the browser to restore it — your loaded files, " +
+        "Textures, and Level records are unaffected.";
+      var scope = $("scopeLine");
+      if(scope) scope.innerHTML = "<b>3D</b> — WebGL context lost, restoring…";
+    }
+  });
+  canvas.addEventListener("webglcontextrestored", function(){
+    if(state.tab === "3d" && state.levels.size) render3d();
+  });
+  glShared = {canvas:canvas, gl:null, isGL2:false, prog:null, loc:null,
+              whiteTex:null, checkerTex:null};
+  return canvas;
+}
+
 function update3dToggles(){
   $("texToggle").setAttribute("aria-pressed", state.showTextures3d ? "true" : "false");
   $("wireToggle").setAttribute("aria-pressed", state.wireframe3d ? "true" : "false");
@@ -2975,8 +3042,22 @@ function destroy3d(){
   }
   if(!view3d) return;
   if(view3d.resizeObs) view3d.resizeObs.disconnect();
-  var ext = view3d.gl && view3d.gl.getExtension("WEBGL_lose_context");
-  if(ext) ext.loseContext();
+  /* Dispose GPU resources only — never loseContext() the shared
+     canvas (see glShared): the same context is reused when the
+     user returns to 3D or reopens a folder. */
+  try{
+    disposeGroups3d();
+    if(view3d.gl && view3d.texCache){
+      var keep = glShared
+        ? [glShared.whiteTex, glShared.checkerTex] : [];
+      view3d.texCache.forEach(function(tex){
+        if(tex && keep.indexOf(tex) < 0) view3d.gl.deleteTexture(tex);
+      });
+      view3d.texCache.clear();
+    }
+  }catch(err){
+    console.warn("Planetarium 3D: dispose failed", err);
+  }
   view3d = null;
 }
 
@@ -3340,7 +3421,6 @@ function render3d(){
     destroy3d();
     content.innerHTML =
       '<div class="view3d-wrap" id="view3dWrap">' +
-      '<canvas id="glCanvas" tabindex="0" aria-label="3D view. Drag to orbit, scroll to zoom, right-drag or shift-drag to pan, W A S D to fly, Q and E for down and up, F to frame all."></canvas>' +
       '<button type="button" class="view3d-help-btn" id="controlsHelpBtn" aria-expanded="false" aria-controls="controlsHelp">? Controls</button>' +
       '<div class="view3d-help" id="controlsHelp" hidden>' +
         "<h3>VIEWING CONTROLS</h3><dl>" +
@@ -3369,11 +3449,20 @@ function render3d(){
           'role="group" aria-label="Filter placed objects by collectible type"></div>' +
         '<div class="placements-list" id="placementsList"></div>' +
       "</section>";
-    if(!init3d($("glCanvas"))){
+    /* Reuse the one persistent canvas/context (see glShared) —
+       moving the same element into the fresh wrapper. */
+    var glCanvas = ensureGlCanvas();
+    glCanvas.style.display = "";
+    $("view3dWrap").insertBefore(glCanvas, $("view3dWrap").firstChild);
+    if(!init3d(glCanvas)){
       setupAnimations(null);
+      glCanvas.style.display = "none";
       $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — WebGL unavailable.";
       $("view3dNote").textContent =
-        "This browser could not create a WebGL context, so the 3D view cannot render.";
+        "This browser could not create a WebGL context, so the 3D view " +
+        "cannot render. Your loaded files are fine — Textures and Level " +
+        "records still work. If 3D worked before, closing other WebGL " +
+        "tabs or restarting the browser usually frees a context.";
       $("controlsHelpBtn").hidden = true;
       return;
     }
@@ -4088,9 +4177,50 @@ function disposeGroups3d(){
 
 /* ---------- WebGL setup ---------- */
 
+function freshView3d(canvas, gl, isGL2, prog, loc){
+  return {
+    canvas: canvas, gl: gl, isGL2: isGL2, prog: prog, loc: loc,
+    scene: null, models: [], texCache: new Map(),
+    camera: {yaw:0.6, pitch:0.38, dist:50, target:[0,0,0], radius:10},
+    motion: {
+      keys: new Set(), vel: [0,0,0],
+      shift: false, slow: false,
+      yawVel: 0, pitchVel: 0, dragging: false,
+      goalDist: 50, zoomNdc: null, zoomAnchor: null
+    }
+  };
+}
+function finishInit3d(canvas){
+  /* Camera listeners attach once per persistent canvas — attaching
+     again on every return to 3D would multiply every gesture. */
+  if(!canvas._cameraWired){
+    canvas._cameraWired = true;
+    attachCamera3d(canvas);
+  }
+  if(window.ResizeObserver){
+    view3d.resizeObs = new ResizeObserver(function(){ draw3d(); });
+    view3d.resizeObs.observe(canvas.parentNode);
+  }
+  return true;
+}
+
 function init3d(canvas){
-  var gl = canvas.getContext("webgl2", {antialias:true}) ||
-           canvas.getContext("webgl", {antialias:true});
+  try{
+  /* Reuse the persistent context/program when they are still live
+     (the normal tab-switch / close-reopen path). */
+  if(glShared && glShared.canvas === canvas && glShared.gl &&
+     glShared.prog && !glShared.gl.isContextLost()){
+    view3d = freshView3d(canvas, glShared.gl, glShared.isGL2,
+                         glShared.prog, glShared.loc);
+    view3d.whiteTex = glShared.whiteTex;
+    view3d.checkerTex = glShared.checkerTex;
+    return finishInit3d(canvas);
+  }
+  var gl = (glShared && glShared.canvas === canvas && glShared.gl &&
+            !glShared.gl.isContextLost())
+    ? glShared.gl
+    : canvas.getContext("webgl2", {antialias:true}) ||
+      canvas.getContext("webgl", {antialias:true});
   if(!gl) return false;
   var isGL2 = typeof WebGL2RenderingContext !== "undefined" &&
               gl instanceof WebGL2RenderingContext;
@@ -4157,44 +4287,35 @@ function init3d(canvas){
     return false;
   }
 
-  view3d = {
-    canvas: canvas, gl: gl, isGL2: isGL2, prog: prog, scene: null,
-    models: [], texCache: new Map(),
-    camera: {yaw:0.6, pitch:0.38, dist:50, target:[0,0,0], radius:10},
-    /* Fly/orbit/zoom motion state, advanced by the camera loop:
-       held key codes, smoothed fly velocity, orbit inertia, and the
-       damped zoom goal (+ the cursor NDC it zooms toward). */
-    motion: {
-      keys: new Set(), vel: [0,0,0],
-      shift: false, slow: false,
-      yawVel: 0, pitchVel: 0, dragging: false,
-      goalDist: 50, zoomNdc: null, zoomAnchor: null
-    },
-    loc: {
-      aPos: gl.getAttribLocation(prog, "aPos"),
-      aNormal: gl.getAttribLocation(prog, "aNormal"),
-      aUV: gl.getAttribLocation(prog, "aUV"),
-      aColor: gl.getAttribLocation(prog, "aColor"),
-      aMat: gl.getAttribLocation(prog, "aMat"),
-      aShade: gl.getAttribLocation(prog, "aShade"),
-      uMVP: gl.getUniformLocation(prog, "uMVP"),
-      uMV: gl.getUniformLocation(prog, "uMV"),
-      uTex: gl.getUniformLocation(prog, "uTex"),
-      uUseTex: gl.getUniformLocation(prog, "uUseTex"),
-      uUseVC: gl.getUniformLocation(prog, "uUseVC"),
-      uWire: gl.getUniformLocation(prog, "uWire"),
-      uLighting: gl.getUniformLocation(prog, "uLighting"),
-      uLightLevel: gl.getUniformLocation(prog, "uLightLevel")
-    }
+  view3d = freshView3d(canvas, gl, isGL2, prog, null);
+  var loc = {
+    aPos: gl.getAttribLocation(prog, "aPos"),
+    aNormal: gl.getAttribLocation(prog, "aNormal"),
+    aUV: gl.getAttribLocation(prog, "aUV"),
+    aColor: gl.getAttribLocation(prog, "aColor"),
+    aMat: gl.getAttribLocation(prog, "aMat"),
+    aShade: gl.getAttribLocation(prog, "aShade"),
+    uMVP: gl.getUniformLocation(prog, "uMVP"),
+    uMV: gl.getUniformLocation(prog, "uMV"),
+    uTex: gl.getUniformLocation(prog, "uTex"),
+    uUseTex: gl.getUniformLocation(prog, "uUseTex"),
+    uUseVC: gl.getUniformLocation(prog, "uUseVC"),
+    uWire: gl.getUniformLocation(prog, "uWire"),
+    uLighting: gl.getUniformLocation(prog, "uLighting"),
+    uLightLevel: gl.getUniformLocation(prog, "uLightLevel")
   };
+  view3d.loc = loc;
   view3d.whiteTex = solidTexture3d([255,255,255,255]);
   view3d.checkerTex = checkerTexture3d();
-  attachCamera3d(canvas);
-  if(window.ResizeObserver){
-    view3d.resizeObs = new ResizeObserver(function(){ draw3d(); });
-    view3d.resizeObs.observe(canvas.parentNode);
+  /* Persist for reuse across tab switches / close-reopen. */
+  glShared = {canvas:canvas, gl:gl, isGL2:isGL2, prog:prog, loc:loc,
+              whiteTex:view3d.whiteTex, checkerTex:view3d.checkerTex};
+  return finishInit3d(canvas);
+  }catch(err){
+    console.warn("Planetarium 3D init:", err);
+    view3d = null;
+    return false;
   }
-  return true;
 }
 
 function solidTexture3d(rgba){
@@ -4817,6 +4938,7 @@ function mulMat3d(a,b){   /* a*b, column-major */
 
 function draw3d(){
   if(!view3d || !view3d.scene || state.tab !== "3d") return;
+  if(view3d.gl.isContextLost()) return; /* restored handler re-renders */
   var gl = view3d.gl, canvas = view3d.canvas, cam = view3d.camera;
   var dpr = Math.min(2, window.devicePixelRatio || 1);
   var w = Math.max(1, Math.round(canvas.clientWidth * dpr));
