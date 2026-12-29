@@ -6,6 +6,8 @@ Named after the Planetarium level in Scooby-Doo! Unmasked.
 
 **Live page:** https://deathmaster001.github.io/Planetarium/
 
+![Planetarium level view](docs/planetarium.gif)
+
 ## How it works
 
 Open the game's folder, or just open individual `.ghr` and `.htd` files. You must extract the files from the game first (for example with Dolphin: right-click the game → Properties → Filesystem → extract).
