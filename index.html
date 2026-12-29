@@ -1,0 +1,3611 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Planetarium — Scaler / Unmasked viewer</title>
+<style>
+  :root{
+    --bg:#0b0e14; --bg2:#0f141f; --panel:#141b28; --panel2:#182132;
+    --line:#26324a; --line-soft:#1d2739;
+    --text:#e8edf6; --dim:#97a5bd; --faint:#67748d;
+    --accent:#ffb454; --accent-dim:#8a6428;
+    --teal:#4fd8c4; --pink:#ff7aa8; --red:#ff7a7a;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(1100px 500px at 85% -10%, rgba(79,216,196,.07), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgba(255,122,168,.05), transparent 60%),
+      var(--bg);
+    color:var(--text); font-family:var(--sans); font-size:15px; line-height:1.45;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+    min-height:100vh;
+  }
+  button,input,select{font:inherit;color:inherit}
+  button{cursor:pointer}
+  button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{
+    outline:2px solid var(--teal); outline-offset:2px;
+  }
+
+  /* ---------- header ---------- */
+  header{
+    display:flex; flex-wrap:wrap; align-items:center; gap:12px 18px;
+    padding:16px 20px 14px; border-bottom:1px solid var(--line-soft);
+    background:rgba(15,20,31,.75); position:sticky; top:0; z-index:30;
+    backdrop-filter:blur(8px);
+  }
+  .brand{display:flex; align-items:baseline; gap:12px; min-width:0}
+  .brand h1{margin:0; font-size:22px; letter-spacing:.14em; font-weight:700}
+  .brand h1 .dot{color:var(--accent)}
+  .brand .sub{color:var(--dim); font-size:13px; white-space:nowrap}
+  .head-actions{display:flex; gap:10px; flex-wrap:wrap; margin-left:auto}
+  .btn{
+    min-height:40px; padding:8px 16px; border-radius:9px; border:1px solid var(--line);
+    background:var(--panel2); font-weight:600; font-size:14px;
+  }
+  .btn:hover{border-color:var(--accent-dim); color:var(--accent)}
+  .btn.primary{background:var(--accent); border-color:var(--accent); color:#241703}
+  .btn.primary:hover{background:#ffc478; color:#241703}
+  .totals{width:100%; display:flex; flex-wrap:wrap; gap:6px 22px; color:var(--dim); font-size:13px}
+  .totals b{color:var(--text); font-family:var(--mono); font-weight:600}
+  .totals .warn{color:var(--red)}
+
+  /* ---------- layout ---------- */
+  .layout{display:grid; grid-template-columns:272px minmax(0,1fr); align-items:start}
+  aside{
+    border-right:1px solid var(--line-soft); padding:16px 12px 24px;
+    position:sticky; top:0; max-height:100vh; overflow-y:auto;
+  }
+  aside h2{margin:2px 8px 10px; font-size:12px; letter-spacing:.16em; color:var(--faint); font-weight:700}
+  .level-btn{
+    display:block; width:100%; text-align:left; background:none; border:1px solid transparent;
+    border-radius:9px; padding:9px 10px; min-height:44px; margin-bottom:2px;
+  }
+  .level-btn:hover{background:var(--panel)}
+  .level-btn.active{background:var(--panel2); border-color:var(--line)}
+  .level-btn .lname{font-weight:650; font-size:14.5px; word-break:break-word}
+  .level-btn.active .lname{color:var(--accent)}
+  .level-btn .lmeta{display:block; color:var(--faint); font-size:12px; font-family:var(--mono); margin-top:1px}
+  .side-note{margin:18px 8px 0; color:var(--faint); font-size:12.5px; line-height:1.55}
+  .side-note code{font-family:var(--mono); color:var(--dim); font-size:12px}
+
+  main{padding:16px 20px 64px; min-width:0}
+  .toolbar{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px}
+  .tabs{display:flex; border:1px solid var(--line); border-radius:10px; overflow:hidden}
+  .tab{
+    min-height:40px; padding:8px 18px; background:var(--panel); border:0; font-weight:650; font-size:14px;
+    color:var(--dim);
+  }
+  .tab + .tab{border-left:1px solid var(--line)}
+  .tab.active{background:var(--panel2); color:var(--accent)}
+  .search{
+    flex:1 1 200px; min-height:40px; padding:8px 13px; border-radius:9px;
+    border:1px solid var(--line); background:var(--bg2); font-size:14px;
+  }
+  .search::placeholder{color:var(--faint)}
+  select.class-filter{
+    min-height:40px; padding:8px 10px; border-radius:9px; border:1px solid var(--line);
+    background:var(--bg2); font-size:14px; max-width:100%;
+  }
+  .flip-toggle{
+    min-height:40px; padding:7px 13px; border-radius:9px; border:1px solid var(--line);
+    background:var(--bg2); font-size:13.5px; font-weight:600; color:var(--dim);
+    display:inline-flex; align-items:center; gap:9px; text-align:left; line-height:1.25;
+    max-width:100%;
+  }
+  .flip-label{display:flex; flex-direction:column; min-width:0}
+  .flip-note{
+    font-size:11.5px; font-weight:500; color:var(--dim); white-space:nowrap;
+  }
+  .flip-toggle::before{
+    content:""; flex:none; width:32px; height:18px; border-radius:999px;
+    border:1px solid var(--line);
+    background:radial-gradient(circle at 9px 50%, var(--faint) 5px, transparent 6px), var(--panel2);
+  }
+  .flip-toggle[aria-pressed="true"]{color:var(--text); border-color:var(--accent-dim)}
+  .flip-toggle[aria-pressed="true"]::before{
+    border-color:var(--accent);
+    background:radial-gradient(circle at calc(100% - 9px) 50%, #241703 5px, transparent 6px), var(--accent);
+  }
+  .scope-line{color:var(--dim); font-size:13.5px; margin:0 0 14px}
+  .scope-line b{color:var(--text)}
+  .scope-line .cap{color:var(--accent)}
+
+  /* ---------- empty state ---------- */
+  .empty{
+    max-width:680px; margin:6vh auto 0; text-align:left;
+    border:1.5px dashed var(--line); border-radius:16px; padding:34px 34px 28px;
+    background:rgba(20,27,40,.5);
+  }
+  .empty .orbit{font-size:34px; line-height:1; margin-bottom:14px}
+  .empty h2{margin:0 0 10px; font-size:21px}
+  .empty p{color:var(--dim); margin:0 0 14px}
+  .empty pre{
+    font-family:var(--mono); font-size:13px; color:var(--teal);
+    background:var(--bg2); border:1px solid var(--line-soft); border-radius:10px;
+    padding:14px 16px; margin:0 0 18px; line-height:1.6;
+    white-space:pre-wrap; word-break:break-word;
+  }
+  .empty .row{display:flex; gap:10px; flex-wrap:wrap}
+  .empty .fine{font-size:12.5px; color:var(--faint); margin:16px 0 0}
+  body.dragging .empty{border-color:var(--accent); background:rgba(255,180,84,.06)}
+  .drop-veil{
+    position:fixed; inset:0; z-index:60; display:none; place-items:center;
+    background:rgba(8,10,16,.82); pointer-events:none;
+  }
+  body.dragging .drop-veil{display:grid}
+  .drop-veil div{
+    border:2px dashed var(--accent); border-radius:18px; padding:44px 56px;
+    font-size:20px; font-weight:700; color:var(--accent); text-align:center;
+  }
+
+  /* ---------- texture grid ---------- */
+  .tex-grid{
+    display:grid; gap:14px;
+    grid-template-columns:repeat(auto-fill,minmax(168px,1fr));
+  }
+  .tex-card{
+    background:var(--panel); border:1px solid var(--line-soft); border-radius:12px;
+    padding:10px; text-align:left; min-height:44px; width:100%;
+  }
+  .tex-card:hover{border-color:var(--accent-dim)}
+  .tex-card.selected{border-color:var(--accent)}
+  .tex-thumb{
+    height:128px; border-radius:8px; display:grid; place-items:center; overflow:hidden;
+    background:
+      repeating-conic-gradient(#232d42 0% 25%, #171f30 0% 50%) 0 0/16px 16px;
+  }
+  .tex-thumb canvas{max-width:100%; max-height:100%; image-rendering:pixelated}
+  .tex-name{
+    font-family:var(--mono); font-size:13px; font-weight:600; margin-top:9px;
+    word-break:break-all; line-height:1.35;
+  }
+  .tex-meta{color:var(--faint); font-size:12px; font-family:var(--mono); margin-top:2px; word-break:break-all}
+  .tex-meta .fmt{color:var(--teal)}
+
+  /* ---------- records table ---------- */
+  .rec-wrap{border:1px solid var(--line-soft); border-radius:12px; overflow:hidden}
+  table{width:100%; border-collapse:collapse; font-size:13.5px}
+  thead th{
+    text-align:left; padding:10px 12px; background:var(--panel2); color:var(--dim);
+    font-size:12px; letter-spacing:.08em; border-bottom:1px solid var(--line);
+    position:sticky; top:0;
+  }
+  tbody td{padding:8px 12px; border-bottom:1px solid var(--line-soft); vertical-align:top}
+  tbody tr{cursor:pointer}
+  tbody tr:hover td{background:rgba(255,180,84,.045)}
+  tbody tr.selected td{background:rgba(255,180,84,.09)}
+  td.num,th.num{text-align:right; font-family:var(--mono); white-space:nowrap}
+  td.mono{font-family:var(--mono)}
+  .cls-id{color:var(--faint); font-family:var(--mono); font-size:12px; margin-right:7px}
+  .cls-name{font-family:var(--mono); font-size:12.5px; color:var(--teal); word-break:break-all}
+  .rec-label{word-break:break-all; color:var(--text)}
+  .rec-label.path{font-family:var(--mono); font-size:12.5px; color:var(--dim)}
+  .none{color:var(--faint)}
+  .no-results{color:var(--dim); padding:34px 6px; text-align:center}
+
+  /* ---------- detail panel ---------- */
+  .detail{
+    position:fixed; top:0; right:0; bottom:0; z-index:50; width:min(480px,100vw);
+    background:var(--bg2); border-left:1px solid var(--line);
+    transform:translateX(105%); transition:transform .22s ease;
+    overflow-y:auto; padding:18px 20px calc(28px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    box-shadow:-18px 0 44px rgba(0,0,0,.45);
+  }
+  .detail.open{transform:none}
+  .detail-head{display:flex; align-items:flex-start; gap:12px; margin-bottom:14px}
+  .detail-head h3{margin:0; font-size:17px; word-break:break-all; flex:1; min-width:0}
+  .detail-head .kind{color:var(--accent); font-size:12px; letter-spacing:.14em; font-weight:700; display:block; margin-bottom:3px}
+  .close-btn{
+    min-width:40px; min-height:40px; border-radius:9px; border:1px solid var(--line);
+    background:var(--panel); font-size:17px; line-height:1; flex:none;
+  }
+  .detail-preview{
+    border-radius:12px; display:grid; place-items:center; padding:14px; margin-bottom:16px;
+    background:repeating-conic-gradient(#232d42 0% 25%, #171f30 0% 50%) 0 0/18px 18px;
+    border:1px solid var(--line-soft);
+  }
+  .detail-preview canvas{max-width:100%; height:auto; image-rendering:pixelated}
+  .kv{display:grid; grid-template-columns:118px minmax(0,1fr); gap:6px 14px; font-size:13.5px; margin-bottom:18px}
+  .kv dt{color:var(--faint)}
+  .kv dd{margin:0; word-break:break-all}
+  .kv dd.mono{font-family:var(--mono); font-size:12.5px}
+  .detail h4{margin:20px 0 8px; font-size:12px; letter-spacing:.14em; color:var(--faint)}
+  .strings{
+    font-family:var(--mono); font-size:12px; line-height:1.7; color:var(--dim);
+    background:var(--panel); border:1px solid var(--line-soft); border-radius:10px;
+    padding:12px 14px; margin:0; list-style:none; max-height:320px; overflow-y:auto;
+  }
+  .strings li{word-break:break-all}
+  .hex{
+    font-family:var(--mono); font-size:11.5px; line-height:1.65; color:var(--dim);
+    background:var(--panel); border:1px solid var(--line-soft); border-radius:10px;
+    padding:12px 14px; margin:0; overflow-x:auto; white-space:pre;
+  }
+  .detail .btn{width:100%}
+
+  .milestone{
+    margin-top:26px; border:1px solid var(--line-soft); border-radius:12px;
+    padding:14px 16px; color:var(--dim); font-size:13.5px; background:rgba(20,27,40,.45);
+  }
+  .milestone b{color:var(--text)}
+
+  /* ---------- 3D view ---------- */
+  select.model-picker{
+    min-height:40px; padding:8px 10px; border-radius:9px; border:1px solid var(--line);
+    background:var(--bg2); font-size:14px; max-width:min(340px,100%);
+  }
+  .toggle-btn{
+    min-height:40px; padding:7px 13px; border-radius:9px; border:1px solid var(--line);
+    background:var(--bg2); font-size:13.5px; font-weight:600; color:var(--dim);
+    display:inline-flex; align-items:center; gap:9px;
+  }
+  .toggle-btn::before{
+    content:""; flex:none; width:32px; height:18px; border-radius:999px;
+    border:1px solid var(--line);
+    background:radial-gradient(circle at 9px 50%, var(--faint) 5px, transparent 6px), var(--panel2);
+  }
+  .toggle-btn[aria-pressed="true"]{color:var(--text); border-color:var(--accent-dim)}
+  .toggle-btn[aria-pressed="true"]::before{
+    border-color:var(--accent);
+    background:radial-gradient(circle at calc(100% - 9px) 50%, #241703 5px, transparent 6px), var(--accent);
+  }
+  .view3d-wrap{
+    position:relative;
+    border:1px solid var(--line-soft); border-radius:12px; overflow:hidden;
+    background:#101623; height:min(72vh,720px); min-height:340px;
+  }
+  .view3d-wrap.focused{border-color:var(--accent-dim)}
+  .view3d-wrap canvas{display:block; width:100%; height:100%; touch-action:none; cursor:grab}
+  .view3d-wrap canvas:active{cursor:grabbing}
+  .view3d-wrap canvas:focus{outline:2px solid var(--teal); outline-offset:-2px}
+  .view3d-note{color:var(--dim); font-size:13px; margin:10px 2px 0; line-height:1.55}
+  .view3d-note .warn{color:var(--red)}
+  .view3d-help-btn{
+    position:absolute; top:10px; right:10px; z-index:6;
+    min-height:36px; padding:6px 13px; border-radius:999px;
+    border:1px solid var(--line); background:rgba(15,20,31,.85);
+    color:var(--dim); font-size:13px; font-weight:650;
+  }
+  .view3d-help-btn:hover,.view3d-help-btn[aria-expanded="true"]{
+    color:var(--accent); border-color:var(--accent-dim);
+  }
+  .view3d-help{
+    position:absolute; top:54px; right:10px; z-index:6;
+    width:min(340px,calc(100% - 20px)); max-height:calc(100% - 64px);
+    overflow-y:auto; padding:14px 16px 12px;
+    border:1px solid var(--line); border-radius:12px;
+    background:rgba(15,20,31,.94); box-shadow:0 14px 38px rgba(0,0,0,.5);
+    font-size:13px; color:var(--dim);
+  }
+  .view3d-help h3{margin:0 0 9px; font-size:13px; color:var(--text);
+    letter-spacing:.1em}
+  .view3d-help dl{
+    display:grid; grid-template-columns:auto minmax(0,1fr);
+    gap:6px 14px; margin:0;
+  }
+  .view3d-help dt{white-space:nowrap; color:var(--text); font-weight:600}
+  .view3d-help dd{margin:0}
+  .view3d-help kbd{
+    font-family:var(--mono); font-size:11.5px; color:var(--teal);
+    border:1px solid var(--line); border-bottom-width:2px; border-radius:5px;
+    padding:0 5px; background:var(--panel2); white-space:nowrap;
+  }
+  .view3d-focus-hint{
+    position:absolute; left:10px; bottom:10px; z-index:5;
+    max-width:calc(100% - 20px); padding:5px 11px; border-radius:999px;
+    border:1px solid var(--line-soft); background:rgba(15,20,31,.78);
+    color:var(--dim); font-size:12.5px; pointer-events:none;
+    transition:opacity .18s ease;
+  }
+  .view3d-wrap.focused .view3d-focus-hint{opacity:0}
+  @media (hover:none){
+    .view3d-focus-hint{display:none}
+  }
+
+  /* ---------- animation playback bar ---------- */
+  .anim-bar{
+    display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+    margin:0 0 14px; padding:10px 12px;
+    border:1px solid var(--line-soft); border-radius:12px;
+    background:rgba(20,27,40,.45);
+  }
+  .anim-picker{
+    flex:1 1 220px; max-width:440px; min-height:40px; padding:8px 10px;
+    border-radius:9px; border:1px solid var(--line);
+    background:var(--bg2); font-size:14px;
+  }
+  .anim-play{min-width:88px}
+  .anim-scrub{flex:2 1 180px; min-height:40px; accent-color:var(--accent)}
+  .anim-time{font-family:var(--mono); font-size:13px; color:var(--dim); white-space:nowrap}
+  .anim-speed{
+    min-height:40px; padding:8px 10px; border-radius:9px;
+    border:1px solid var(--line); background:var(--bg2); font-size:14px;
+  }
+  .anim-hint{color:var(--faint); font-size:13px}
+  .toggle-btn:disabled, .anim-bar button:disabled,
+  .anim-bar select:disabled, .anim-bar input:disabled{
+    opacity:.45; cursor:not-allowed;
+  }
+
+  @media (max-width:820px){
+    .layout{grid-template-columns:minmax(0,1fr)}
+    aside{
+      position:static; max-height:none; border-right:0; border-bottom:1px solid var(--line-soft);
+      padding:12px 14px 10px;
+    }
+    aside h2{display:none}
+    .level-list{display:flex; flex-wrap:wrap; gap:6px}
+    .level-btn{width:auto; border:1px solid var(--line-soft); padding:7px 12px; min-height:40px}
+    .level-btn .lmeta{display:inline; margin-left:8px}
+    .side-note{display:none}
+    main{padding:14px 14px 56px}
+    header{padding:14px 14px 12px}
+    .brand .sub{display:none}
+    .tex-grid{grid-template-columns:repeat(auto-fill,minmax(138px,1fr))}
+    thead th:nth-child(2), tbody td:nth-child(2){display:none}
+    .empty{padding:26px 20px 22px; margin-top:3vh}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .detail{transition:none}
+    .view3d-focus-hint{transition:none}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>PLANETARIUM<span class="dot">.</span></h1>
+    <span class="sub">Scaler · Scooby-Doo! Unmasked — texture, level &amp; 3D viewer</span>
+  </div>
+  <div class="head-actions">
+    <button class="btn primary" id="openFolderBtn" type="button">Open game folder</button>
+    <button class="btn" id="openFilesBtn" type="button">Open .ghr / .htd files</button>
+    <button class="btn" id="closeBtn" type="button" hidden>✕ Close folder/files</button>
+  </div>
+  <div class="totals" id="totals" aria-live="polite"></div>
+</header>
+
+<input type="file" id="folderInput" webkitdirectory hidden>
+<input type="file" id="filesInput" accept=".ghr,.htd" multiple hidden>
+
+<div class="layout" id="layout" hidden>
+  <aside>
+    <h2>LEVELS</h2>
+    <nav class="level-list" id="levelList" aria-label="Levels"></nav>
+    <p class="side-note">
+      Textures come from <code>.htd</code> dictionaries; level structure from
+      <code>.ghr</code> archives. Everything is parsed locally in your browser —
+      nothing is uploaded.
+    </p>
+  </aside>
+
+  <main>
+    <div class="toolbar">
+      <div class="tabs" role="tablist" aria-label="View">
+        <button class="tab active" id="tabTextures" role="tab" aria-selected="true" type="button">Textures</button>
+        <button class="tab" id="tabRecords" role="tab" aria-selected="false" type="button">Level records</button>
+        <button class="tab" id="tab3d" role="tab" aria-selected="false" type="button">3D</button>
+      </div>
+      <select class="model-picker" id="modelPicker" aria-label="3D geometry: level or model" hidden></select>
+      <button class="toggle-btn" id="texToggle" type="button" aria-pressed="true" hidden>Textures</button>
+      <button class="toggle-btn" id="wireToggle" type="button" aria-pressed="false" hidden>Wireframe</button>
+      <button class="toggle-btn" id="vcToggle" type="button" aria-pressed="true" hidden>Vertex colors</button>
+      <button class="toggle-btn" id="lightToggle" type="button" aria-pressed="true" hidden>Lighting</button>
+      <button class="toggle-btn" id="animToggle" type="button" aria-pressed="true" hidden>Animations</button>
+      <button class="btn" id="frameBtn" type="button" hidden>Frame all</button>
+      <input class="search" id="search" type="search" placeholder="Search…" aria-label="Search">
+      <button class="flip-toggle" id="flipToggle" type="button" aria-pressed="true"
+        title="A2M stores textures upside down (vertically flipped), so Planetarium flips them upright by default. Font atlases (reserved_fonts*) are stored upright already — turn this off to view those, or to see the raw stored orientation."><span class="flip-label"><span>Flip vertically</span><span class="flip-note">(A2M stores textures upside down)</span></span></button>
+      <select class="class-filter" id="classFilter" aria-label="Filter records by class" hidden></select>
+    </div>
+    <div class="anim-bar" id="animBar" hidden>
+      <select class="anim-picker" id="animPicker" aria-label="Animation"></select>
+      <button class="btn anim-play" id="animPlayBtn" type="button">Play</button>
+      <input class="anim-scrub" id="animScrub" type="range" min="0" max="0" step="any" value="0" aria-label="Animation time">
+      <span class="anim-time" id="animTimeLabel">0.00 / 0.00 s</span>
+      <button class="toggle-btn" id="animLoopToggle" type="button" aria-pressed="true">Loop</button>
+      <select class="anim-speed" id="animSpeed" aria-label="Playback speed">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+      </select>
+      <span class="anim-hint" id="animHint"></span>
+    </div>
+    <p class="scope-line" id="scopeLine"></p>
+    <div id="content"></div>
+    <div class="milestone">
+      <b>3D geometry is decoded.</b> The <b>3D</b> tab renders the level's static
+      geometry (<span style="font-family:var(--mono);font-size:12.5px">STATIC_3D_OBJECT_INST</span>)
+      textured from its <span style="font-family:var(--mono);font-size:12.5px">.htd</span> dictionary,
+      or any <span style="font-family:var(--mono);font-size:12.5px">EF_3DOBJ_RES</span> model.
+      Pick a model and its skeletal animations
+      (<span style="font-family:var(--mono);font-size:12.5px">EF_HANIM_RES</span>) play with
+      play/pause, scrubbing, loop, and speed controls — the <b>Animations</b> toggle
+      switches back to bind pose. The <b>Lighting</b> toggle shades surfaces with a viewer
+      light (turn it off for the flat, unlit look). Fly around with <b>WASD</b> / <b>Q</b><b>E</b>
+      (Shift = fast, Alt = slow), double-click a point to focus it, and press <b>F</b> to frame
+      everything again — the <b>? Controls</b> button in the 3D view lists the rest.
+      Object placements are not applied yet.
+    </div>
+  </main>
+</div>
+
+<main id="emptyMain">
+  <div class="empty">
+    <div class="orbit" aria-hidden="true">🪐</div>
+    <h2>Drop in a game to start exploring</h2>
+    <p>
+      Planetarium reads the level archives (<b>.ghr</b>) and texture dictionaries
+      (<b>.htd</b>) from <b>Scaler</b> and <b>Scooby-Doo! Unmasked</b> (GameCube).
+      Open your Dolphin-extracted game folder, drag it anywhere onto this page,
+      or pick individual <b>.ghr</b> / <b>.htd</b> files. Then browse textures,
+      level records, and the level itself in <b>3D</b>.
+    </p>
+    <pre>Scaler/  (or Unmasked/)
+  sys/main.dol
+  files/level/…/gen/*.ghr   ← level structure
+  files/level/…/gen/TEXDIC.htd  ← textures</pre>
+    <div class="row">
+      <button class="btn primary" id="emptyFolderBtn" type="button">Open game folder</button>
+      <button class="btn" id="emptyFilesBtn" type="button">Open .ghr / .htd files</button>
+    </div>
+    <p class="fine">Your files never leave this device — parsing and texture decoding happen entirely in the browser.</p>
+  </div>
+</main>
+
+<div class="drop-veil" aria-hidden="true"><div>Drop to load<br><span style="font-size:14px;font-weight:500">game folder, .ghr or .htd files</span></div></div>
+
+<section class="detail" id="detail" aria-label="Details" aria-hidden="true"></section>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   A2M format parsers — ported from a2m_formats.py (verified against all
+   42 .ghr / 265 .htd files in Scaler + Unmasked, exact EOF).
+   ===================================================================== */
+
+var GHR_CLASS_NAMES = {
+  1:"STREAMABLE",2:"3D_STATIC_OBJECT_DESCR",3:"3D_OBJECT_DESCR",
+  6:"LIGHT_DESCR",7:"SOUND_DESCR",8:"MORPH_ANIM_DESCR",
+  11:"TEXTURE_ANIM_DESCR",12:"CAMERA_DESCR",15:"3D_OBJECT_INST",
+  23:"SOUND_INST",24:"STATIC_3D_OBJECT_INST",
+  31:"DT_DYN_PROP_CONTAINER",32:"DT_GLO",36:"EF_COLLISION_MAP",
+  37:"PL_EMITTER_CONTAINER",38:"EF_COLLISION_PRIM_ANIM",
+  39:"EF_LOGIC_CODE",41:"PL_TYPE_CONTAINER",
+  44:"EI_TEXTURE_ANIM_RES",48:"DT_WPGRP",51:"INVISIBLE_DESCR",
+  55:"EI_HANIMATION_DESCR",58:"EF_FONTS",59:"EF_TEXTS",
+  60:"EF_AUDIOENV_DESC",62:"EF_FONTS_PAL",68:"EF_CONSOLE_FILE",
+  69:"EF_LIBRARY_FILE",70:"EF_LOADING_SCREEN",
+  72:"EF_GENERIC_FILE",73:"EF_ANIM_RES",74:"EF_ANIM_NODE",
+  75:"DT_ANIM_NODE_DESCR",77:"DT_LIGHT_ANIM_DESCR",
+  79:"EF_HANIM_RES",82:"EF_CUTSCENE",83:"EF_CAMERA_ANIM_NODE",
+  84:"EF_TEXT_ANIM_NODE",85:"DT_CAMERA_ANIM_DESCR",
+  88:"SOUND_CONTAINER_DESCR",89:"SOUND_CONTAINER_INST",
+  91:"EF_3DOBJ_RES",94:"EF_POSITION_MAGIC_PRESET",
+  95:"EF_TRANSFO_MAGIC_PRESET",97:"EF_GLOBAL_ANIMATION_TABLE",
+  98:"EF_LAST_FRAME_TABLE",99:"EF_EMBEDDED_FILE",
+  100:"EF_DYNAMIC_GEOMETRY",101:"EF_UVMATRIX_TEXTURE_ANIM_DESCR",
+  103:"EI_UVMATRIX_ANIM_RES",104:"EF_UVMATRIX_ANIMATION_NODE"
+};
+
+/* GX format -> [tileW, tileH, tileBytes] */
+var GX_TILES = {
+  0:[8,8,32],1:[8,4,32],2:[8,4,32],3:[4,4,32],4:[4,4,32],5:[4,4,32],
+  6:[4,4,64],8:[8,8,32],9:[8,4,32],10:[4,4,32],14:[8,8,32]
+};
+var GX_FORMAT_NAMES = {0:"I4",1:"I8",2:"IA4",3:"IA8",4:"RGB565",5:"RGB5A3",
+  6:"RGBA8",8:"C4",9:"C8",10:"C14X2",14:"CMPR"};
+
+function gxTextureSize(w,h,fmt,mipmaps){
+  var t = GX_TILES[fmt];
+  if(!t) throw new Error("unknown GX format " + fmt);
+  var size = Math.ceil(w/t[0]) * Math.ceil(h/t[1]) * t[2];
+  if(mipmaps){
+    var mw=w, mh=h;
+    while(mw>1 || mh>1){
+      mw = Math.max(1, mw>>1); mh = Math.max(1, mh>>1);
+      size += Math.ceil(mw/t[0]) * Math.ceil(mh/t[1]) * t[2];
+    }
+  }
+  return size;
+}
+
+function parseHTD(buf){
+  var dv = new DataView(buf);
+  var bytes = new Uint8Array(buf);
+  if(buf.byteLength < 8) throw new Error("file too small");
+  var paletteCount = dv.getUint32(0), textureCount = dv.getUint32(4);
+  var off = 8, i;
+  for(i=0;i<paletteCount;i++){
+    if(off+8 > buf.byteLength) throw new Error("palette header out of bounds");
+    var entries = dv.getUint32(off), levels = dv.getUint32(off+4);
+    off += 8 + entries*levels*4;
+    if(off > buf.byteLength) throw new Error("palette data out of bounds");
+  }
+  var textures = [];
+  for(i=0;i<textureCount;i++){
+    if(off+48 > buf.byteLength) throw new Error("texture header out of bounds");
+    var nameBytes = bytes.subarray(off, off+32), end = nameBytes.indexOf(0);
+    if(end < 0) end = 32;
+    var name = "";
+    for(var c=0;c<end;c++) name += String.fromCharCode(nameBytes[c]);
+    var w = dv.getUint32(off+32), h = dv.getUint32(off+36);
+    var fmt = dv.getUint32(off+40), mip = dv.getUint32(off+44);
+    off += 48;
+    var size = gxTextureSize(w,h,fmt,!!mip);
+    if(off+size > buf.byteLength) throw new Error("texture pixels out of bounds ("+name+")");
+    textures.push({
+      name:name, width:w, height:h, format:fmt,
+      formatName: GX_FORMAT_NAMES[fmt] || String(fmt),
+      mipmaps: !!mip,
+      pixels: bytes.subarray(off, off+size),
+      _canvas:null
+    });
+    off += size;
+  }
+  if(off !== buf.byteLength)
+    throw new Error("size mismatch: parsed "+off+", file "+buf.byteLength);
+  return textures;
+}
+
+function rgb565(v,out,o){
+  out[o]   = ((v>>11)&31)*255/31;
+  out[o+1] = ((v>>5)&63)*255/63;
+  out[o+2] = (v&31)*255/31;
+  out[o+3] = 255;
+}
+
+function decodeCMPR(pixels,w,h){
+  var out = new Uint8ClampedArray(w*h*4);
+  var pos = 0, cols = new Uint8ClampedArray(16);
+  for(var ty=0; ty<h; ty+=8){
+    for(var tx=0; tx<w; tx+=8){
+      var blocks = [[0,0],[4,0],[0,4],[4,4]];
+      for(var b=0;b<4;b++){
+        var c0 = (pixels[pos]<<8)|pixels[pos+1];
+        var c1 = (pixels[pos+2]<<8)|pixels[pos+3];
+        var bits = ((pixels[pos+4]<<24)|(pixels[pos+5]<<16)|
+                    (pixels[pos+6]<<8)|pixels[pos+7]) >>> 0;
+        pos += 8;
+        rgb565(c0,cols,0); rgb565(c1,cols,4);
+        var i;
+        if(c0 > c1){
+          for(i=0;i<3;i++){
+            cols[8+i]  = (2*cols[i]+cols[4+i])/3;
+            cols[12+i] = (cols[i]+2*cols[4+i])/3;
+          }
+          cols[11]=255; cols[15]=255;
+        } else {
+          for(i=0;i<3;i++) cols[8+i] = (cols[i]+cols[4+i])/2;
+          cols[11]=255;
+          cols[12]=0; cols[13]=0; cols[14]=0; cols[15]=0;
+        }
+        var bx = blocks[b][0], by = blocks[b][1];
+        for(var y=0;y<4;y++){
+          var py = ty+by+y; if(py>=h) continue;
+          for(var x=0;x<4;x++){
+            var px = tx+bx+x; if(px>=w) continue;
+            var idx = (bits >> (30-2*(y*4+x))) & 3;
+            var o = (py*w+px)*4, s = idx*4;
+            out[o]=cols[s]; out[o+1]=cols[s+1]; out[o+2]=cols[s+2]; out[o+3]=cols[s+3];
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function decodeRGBA8(pixels,w,h){
+  var out = new Uint8ClampedArray(w*h*4);
+  var pos = 0;
+  for(var ty=0; ty<h; ty+=4){
+    for(var tx=0; tx<w; tx+=4){
+      for(var i=0;i<16;i++){
+        var px = tx+(i%4), py = ty+((i/4)|0);
+        if(px<w && py<h){
+          var o = (py*w+px)*4;
+          out[o]   = pixels[pos+i*2+1];       /* R (AR plane) */
+          out[o+1] = pixels[pos+32+i*2];      /* G (GB plane) */
+          out[o+2] = pixels[pos+32+i*2+1];    /* B */
+          out[o+3] = pixels[pos+i*2];         /* A */
+        }
+      }
+      pos += 64;
+    }
+  }
+  return out;
+}
+
+function textureCanvas(tex){
+  if(tex._canvas) return tex._canvas;
+  var base = tex.pixels.subarray(0, gxTextureSize(tex.width,tex.height,tex.format,false));
+  var rgba;
+  if(tex.format === 14) rgba = decodeCMPR(base, tex.width, tex.height);
+  else if(tex.format === 6) rgba = decodeRGBA8(base, tex.width, tex.height);
+  else throw new Error("unsupported GX format " + tex.format);
+  var canvas = document.createElement("canvas");
+  canvas.width = tex.width; canvas.height = tex.height;
+  canvas.getContext("2d").putImageData(
+    new ImageData(rgba, tex.width, tex.height), 0, 0);
+  tex._canvas = canvas;
+  return canvas;
+}
+
+/* A2M stores textures vertically flipped (upside down, mirror over the
+   horizontal axis) — verified on title/legal/loading screens in both games.
+   textureCanvas() above keeps the raw stored orientation; this returns the
+   upright view when the flip toggle is on. Font atlases (reserved_fonts*)
+   are the exception: stored upright, so they need the toggle off. */
+function orientedCanvas(tex){
+  var raw = textureCanvas(tex);
+  if(!state.flipVertical) return raw;
+  if(tex._canvasFlipped) return tex._canvasFlipped;
+  var canvas = document.createElement("canvas");
+  canvas.width = raw.width; canvas.height = raw.height;
+  var ctx = canvas.getContext("2d");
+  ctx.translate(0, raw.height);
+  ctx.scale(1, -1);
+  ctx.drawImage(raw, 0, 0);
+  tex._canvasFlipped = canvas;
+  return canvas;
+}
+
+function recordLabel(classId, payload){
+  var i, s;
+  try{
+    if((classId===39 || classId===69) && payload.length >= 12){
+      var len = ((payload[8]<<24)|(payload[9]<<16)|(payload[10]<<8)|payload[11])>>>0;
+      if(len>0 && len<=256 && 12+len <= payload.length){
+        s = "";
+        for(i=0;i<len;i++){
+          var ch = payload[12+i];
+          if(ch===0) break;
+          s += String.fromCharCode(ch);
+        }
+        if(s) return s;
+      }
+    }
+    if((classId===91 || classId===79 || classId===73) && payload.length >= 10){
+      var n = payload[8];
+      if(n>0 && 9+n <= payload.length){
+        s = "";
+        for(i=0;i<n;i++){
+          var c2 = payload[9+i];
+          if(c2===0) break;
+          s += String.fromCharCode(c2);
+        }
+        if(s) return s;
+      }
+    }
+  }catch(e){ /* label is best-effort */ }
+  return "";
+}
+
+function parseGHR(buf){
+  var dv = new DataView(buf);
+  var bytes = new Uint8Array(buf);
+  if(buf.byteLength < 8) throw new Error("file too small");
+  var version = dv.getUint32(0), count = dv.getUint32(4);
+  var payloadBase = 8 + 16*count;
+  if(payloadBase > buf.byteLength) throw new Error("record table out of bounds");
+  var records = [], total = 0;
+  for(var i=0;i<count;i++){
+    var o = 8 + i*16;
+    var instId  = dv.getInt32(o);
+    var size    = dv.getUint32(o+4);
+    var offset  = dv.getUint32(o+8);
+    var classId = dv.getUint32(o+12);
+    var start = payloadBase + offset;
+    if(start+size > buf.byteLength)
+      throw new Error("record "+i+" payload out of bounds");
+    var payload = bytes.subarray(start, start+size);
+    records.push({
+      index:i, instanceId:instId, size:size, offset:offset,
+      classId:classId,
+      className: GHR_CLASS_NAMES[classId] || ("CLASS_"+classId),
+      label: recordLabel(classId, payload),
+      payload: payload
+    });
+    total += size;
+  }
+  if(payloadBase + total !== buf.byteLength)
+    throw new Error("size mismatch: parsed "+(payloadBase+total)+", file "+buf.byteLength);
+  return {version:version, records:records};
+}
+
+/* =====================================================================
+   Geometry decoder — JS port of geometry.py (verified against every
+   class-24 / class-91 record in Scaler + Unmasked). All big-endian.
+   Meshes come out as typed arrays: pos (Float32), uv (Float32|null),
+   color (Uint8|null), triangles (Uint32, triangulated from strips).
+   ===================================================================== */
+/* GEOMETRY-DECODER-BEGIN */
+
+function GeoReader(payload){
+  this.d = payload;
+  this.dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  this.p = 0;
+}
+GeoReader.prototype.remaining = function(){ return this.d.length - this.p; };
+GeoReader.prototype.skip = function(n){
+  if(n < 0 || this.p + n > this.d.length)
+    throw new Error("geometry read past end at " + this.p);
+  this.p += n;
+};
+GeoReader.prototype.u8 = function(){ var v = this.d[this.p]; this.p += 1; return v; };
+GeoReader.prototype.u16 = function(){ var v = this.dv.getUint16(this.p); this.p += 2; return v; };
+GeoReader.prototype.u32 = function(){ var v = this.dv.getUint32(this.p); this.p += 4; return v; };
+GeoReader.prototype.s32 = function(){ var v = this.dv.getInt32(this.p); this.p += 4; return v; };
+GeoReader.prototype.f32 = function(){ var v = this.dv.getFloat32(this.p); this.p += 4; return v; };
+GeoReader.prototype.str = function(n){
+  var s = "";
+  for(var i=0;i<n;i++){
+    var c = this.d[this.p + i];
+    if(c === 0) break;
+    s += String.fromCharCode(c);
+  }
+  this.skip(n);
+  return s;
+};
+
+/* Material: u8 color[4], f32 params[3], u32 vertex_flags,
+   u32 pipeline_flags, u32 texture_count, per texture u32 flags + name[32]. */
+function parseGeoMaterial(r){
+  var color = [r.d[r.p], r.d[r.p+1], r.d[r.p+2], r.d[r.p+3]];
+  r.skip(4 + 12);
+  var vertexFlags = r.u32(), pipelineFlags = r.u32();
+  var texCount = r.u32(), textures = [];
+  for(var i=0;i<texCount;i++){
+    r.skip(4);
+    textures.push(r.str(32));
+  }
+  return {
+    color: color, vertexFlags: vertexFlags, pipelineFlags: pipelineFlags,
+    textures: textures, texture: textures.length ? textures[0] : null
+  };
+}
+function parseGeoMaterials(r){
+  var n = r.u32(), out = [];
+  for(var i=0;i<n;i++) out.push(parseGeoMaterial(r));
+  return out;
+}
+
+/* Vertex layout is flags-driven: 1 pos, 2 normal, 4 color, 8 uv,
+   16 uv2, 32 skinned weights+bones (dynamic) / extra uv sets (rigid).
+   Stored normals are kept for lighting; skinned weights (4×f32) and
+   bone indices (4×u8, indexing the surface's joint list) are kept for
+   animation posing. Meshes without stored normals get computed ones. */
+function parseGeoVertices(r, flags, skinned, count){
+  var pos = new Float32Array(count*3);
+  var normal = (flags & 2) ? new Float32Array(count*3) : null;
+  var uv = (flags & 8) ? new Float32Array(count*2) : null;
+  var color = (flags & 4) ? new Uint8Array(count*4) : null;
+  var weights = ((flags & 32) && skinned) ? new Float32Array(count*4) : null;
+  var bones = weights ? new Uint8Array(count*4) : null;
+  for(var i=0;i<count;i++){
+    if(flags & 1){
+      pos[i*3] = r.f32(); pos[i*3+1] = r.f32(); pos[i*3+2] = r.f32();
+    }
+    if(flags & 2){
+      normal[i*3] = r.f32(); normal[i*3+1] = r.f32(); normal[i*3+2] = r.f32();
+    }
+    if(flags & 4){
+      color[i*4] = r.d[r.p]; color[i*4+1] = r.d[r.p+1];
+      color[i*4+2] = r.d[r.p+2]; color[i*4+3] = r.d[r.p+3];
+      r.skip(4);
+    }
+    if(flags & 8){ uv[i*2] = r.f32(); uv[i*2+1] = r.f32(); }
+    if(flags & 16) r.skip(8);
+    if(flags & 32){
+      if(skinned){
+        for(var k=0;k<4;k++) weights[i*4+k] = r.f32();
+        for(k=0;k<4;k++) bones[i*4+k] = r.u8();
+      } else r.skip(16);   /* rigid: two extra UV sets the loader discards */
+    }
+  }
+  return {pos:pos, normal:normal, uv:uv, color:color,
+          weights:weights, bones:bones};
+}
+
+function triangulateStrips(strips, indices){
+  var tris = new Uint32Array(Math.max(0, indices.length) * 3), w = 0, base = 0;
+  for(var s=0;s<strips.length;s++){
+    var len = strips[s];
+    for(var i=0;i+2<len;i++){
+      var a = indices[base+i], b = indices[base+i+1], c = indices[base+i+2];
+      if(a === b || b === c || a === c) continue;
+      if(i % 2 === 0){ tris[w++] = a; tris[w++] = b; tris[w++] = c; }
+      else { tris[w++] = b; tris[w++] = a; tris[w++] = c; }
+    }
+    base += len;
+  }
+  return tris.subarray(0, w);
+}
+
+/* Rigid tail: u32 strip_count, u16 lengths[], [f32 spheres[]],
+   u16 index_total, u16 indices[], [u32 dl_size, GX display list]. */
+function parseStripTail(r, withSpheresAndDL){
+  var stripCount = r.u32(), strips = [], i;
+  for(i=0;i<stripCount;i++) strips.push(r.u16());
+  if(withSpheresAndDL) r.skip(16 * stripCount);
+  var total = r.u16(), indices = new Uint16Array(total);
+  for(i=0;i<total;i++) indices[i] = r.u16();
+  if(withSpheresAndDL) r.skip(r.u32());
+  return {strips:strips, indexCount:total,
+          triangles:triangulateStrips(strips, indices)};
+}
+
+function geoMesh(kind, material, verts, tail){
+  return {
+    kind: kind,
+    texture: material ? material.texture : null,
+    materialColor: material ? material.color : [255,255,255,255],
+    vertexCount: verts.pos.length / 3,
+    pos: verts.pos, normal: verts.normal, uv: verts.uv, color: verts.color,
+    weights: verts.weights || null, bones: verts.bones || null,
+    jointIndices: null, skinSurface: false,
+    triangles: tail.triangles,
+    formB: !!tail.formB
+  };
+}
+
+/* HGDynamicSurface_SP: u32 header, materials, u32 mesh_count, meshes,
+   u32 tail_count + 8*tail_count blob. jointIndices/skinSurface come
+   from the owning model LOD surface (null/false for env clones). */
+function parseDynamicSurface(r, jointIndices, skinSurface){
+  r.skip(4);
+  var materials = parseGeoMaterials(r);
+  var meshCount = r.u32(), meshes = [];
+  for(var i=0;i<meshCount;i++){
+    r.skip(4);
+    var mat = materials[r.u32()];
+    var flags = mat.vertexFlags, vertCount = r.u32(), tail, mesh;
+    if(flags & 32){
+      var sverts = parseGeoVertices(r, flags, true, vertCount);
+      /* Skinned tail form B (special pipeline): blob data, no strip
+         indices — those meshes decode with vertices but no triangles. */
+      if((mat.pipelineFlags & 0x80000) && !(mat.pipelineFlags & 0x100000)){
+        r.skip(20 * r.u16());
+        r.skip(8 * r.u16());
+        tail = {triangles:new Uint32Array(0), formB:true};
+      } else {
+        tail = parseStripTail(r, false);
+      }
+      mesh = geoMesh("skinned", mat, sverts, tail);
+    } else {
+      var rverts = parseGeoVertices(r, flags, false, vertCount);
+      tail = parseStripTail(r, true);
+      mesh = geoMesh("rigid", mat, rverts, tail);
+    }
+    mesh.jointIndices = jointIndices || null;
+    mesh.skinSurface = !!skinSurface;
+    meshes.push(mesh);
+  }
+  r.skip(8 * r.u32());
+  return meshes;
+}
+
+/* HGStaticSurface_SP: u32 group_count, u32 mesh_total, per group
+   u32 material_index + u32 mesh_count, meshes (u32 type, u32 verts...). */
+function parseStaticSurface(r, materials){
+  var groupCount = r.u32();
+  r.skip(4);
+  var meshes = [];
+  for(var g=0;g<groupCount;g++){
+    var mat = materials[r.u32()], count = r.u32();
+    for(var i=0;i<count;i++){
+      var meshType = r.u32();
+      if(meshType !== 0){
+        meshes.push({
+          kind:"skipped", texture:mat.texture, materialColor:mat.color,
+          vertexCount:0, pos:new Float32Array(0), normal:null, uv:null, color:null,
+          weights:null, bones:null, jointIndices:null, skinSurface:false,
+          triangles:new Uint32Array(0), formB:false
+        });
+        continue;
+      }
+      var verts = parseGeoVertices(r, mat.vertexFlags, false, r.u32());
+      meshes.push(geoMesh("static", mat, verts, parseStripTail(r, true)));
+    }
+  }
+  return meshes;
+}
+
+function parseStaticContainer(r){
+  var materialCount = r.u32(), surfaceCount = r.u32(), i;
+  var materials = [];
+  for(i=0;i<materialCount;i++) materials.push(parseGeoMaterial(r));
+  var meshes = [];
+  for(i=0;i<surfaceCount;i++)
+    meshes = meshes.concat(parseStaticSurface(r, materials));
+  return meshes;
+}
+
+/* EFEnvCloneMgr: u16 a, u16 b, a+b clones (u32, f32, f32, dynamic
+   surface), u16 c, u16 d, 80c blob, d x 12-byte entries. */
+function parseEnvClones(r){
+  var n = r.u16() + r.u16(), meshes = [], i;
+  for(i=0;i<n;i++){
+    r.skip(12);
+    meshes = meshes.concat(parseDynamicSurface(r));
+  }
+  var c = r.u16(), d = r.u16();
+  r.skip(80*c + 12*d);
+  return meshes;
+}
+
+/* Class 24 STATIC_3D_OBJECT_INST: world-space level geometry. */
+function parseStaticGeometry(payload){
+  var r = new GeoReader(payload);
+  var instanceId = r.s32();
+  r.skip(4);                 /* version */
+  r.skip(12);                /* EEFileHeader */
+  var nodeCount = r.u16(), leafCount = r.u16();
+  r.skip(4);
+  r.skip(4 + 56);            /* PVS header */
+  r.skip((nodeCount - leafCount) * leafCount);
+  r.skip(4);                 /* PVS trailer */
+  var envMeshes = parseEnvClones(r);
+  var leaves = 0, i;
+  for(i=0;i<nodeCount;i++){
+    r.skip(24);
+    var packed = r.u32();
+    r.skip(2);
+    if((packed & 0x80000000) && !(packed & 0x40000000)) leaves++;
+  }
+  var meshes = parseStaticContainer(r);
+  r.skip(leaves * 40);       /* per-leaf data */
+  return {
+    instanceId: instanceId, nodeCount: nodeCount, leafCount: leafCount,
+    meshes: meshes.concat(envMeshes),
+    trailerBytes: r.remaining()   /* lights section, not decoded */
+  };
+}
+
+/* Class 91 EF_3DOBJ_RES: model with joints + LODs; meshes = LOD 0,
+   lods = every LOD's meshes. Bind-pose positions are model space.
+   Joints keep their local bind DTMatrix (16 f32, row-vector layout)
+   and parent index (EEFrame trailer[0], 0xFFFF = root) so animations
+   can pose the model; inverse bind matrices follow when present. */
+function parseModelGeometry(payload){
+  var r = new GeoReader(payload);
+  var instanceId = r.s32();
+  r.skip(4);
+  var path = r.str(r.u8());
+  r.skip(12);                /* EEFileHeader */
+  r.skip(2);                 /* flags */
+  var jointCount = r.u16(), lodCount = r.u16(), hasInverse = r.u16();
+  r.skip(16);                /* bounding sphere */
+  var jointMatrices = new Float32Array(jointCount * 16);
+  var jointParents = new Int32Array(jointCount);
+  var i, k;
+  for(i=0;i<jointCount;i++){
+    for(k=0;k<16;k++) jointMatrices[i*16 + k] = r.f32();
+    var parent = r.u16();    /* trailer[0] */
+    jointParents[i] = parent === 0xFFFF ? -1 : parent;
+    r.skip(6 + 4);           /* trailer[1..3] + unknown u32 */
+  }
+  var inverseMatrices = null;
+  if(hasInverse){
+    inverseMatrices = new Float32Array(jointCount * 16);
+    for(i=0;i<jointCount*16;i++) inverseMatrices[i] = r.f32();
+  }
+  if(lodCount > 1) r.skip((lodCount - 1) * 4);
+  r.skip(2);
+  var lods = [];
+  for(var l=0;l<lodCount;l++){
+    var meshes = [], skinCount = r.u16();
+    for(i=0;i<skinCount;i++){
+      var jc = r.u16(), jointIndices = [];
+      for(k=0;k<jc;k++) jointIndices.push(r.u16());
+      meshes = meshes.concat(parseDynamicSurface(r, jointIndices, true));
+    }
+    var rigidJoints = r.u16();
+    if(rigidJoints){
+      var rigidIndices = [];
+      for(k=0;k<rigidJoints;k++) rigidIndices.push(r.u16());
+      meshes = meshes.concat(parseDynamicSurface(r, rigidIndices, false));
+    }
+    lods.push(meshes);
+  }
+  return {
+    instanceId: instanceId, path: path, jointCount: jointCount,
+    jointMatrices: jointMatrices, jointParents: jointParents,
+    inverseMatrices: inverseMatrices,
+    lodCount: lodCount, lods: lods,
+    meshes: lods.length ? lods[0] : [],
+    trailerBytes: r.remaining()   /* hair/emitter, not decoded */
+  };
+}
+
+function decodeGeometryRecord(classId, payload){
+  if(classId === 24) return parseStaticGeometry(payload);
+  if(classId === 91) return parseModelGeometry(payload);
+  throw new Error("no geometry decoder for class " + classId);
+}
+/* GEOMETRY-DECODER-END */
+
+/* =====================================================================
+   Animation decoder — JS port of animation.py (verified against every
+   class-79 EF_HANIM_RES record in Scaler + Unmasked: 4,016 + 4,637
+   records, 1,163,391 curve tracks size-exact; Fred's walk cycle poses
+   correctly). Payload: s32 instance, u32, u8 path_len, path, then a
+   DTAnimHdr blob: u32 size, u32 magic, f32 duration (seconds),
+   u8 group_count, then per-joint groups of scalar DTFCurve channels
+   (0-2 scale, 3-5 translation, 6-8 Euler radians; 9 visibility and
+   10 inverse-scale are parsed but not applied, matching the Python
+   poser). Curves are precomputed polynomial segments stored in the
+   ending key; half-float coefficients are IEEE binary16 / 32 with
+   each pair read low-first. Flag nibbles are pre/post infinity:
+   3 = cycle, 0 = clamp.
+   ===================================================================== */
+/* ANIMATION-DECODER-BEGIN */
+
+function animHalfFloat(bits){
+  var sign = (bits & 0x8000) ? -1 : 1;
+  var exp = (bits >> 10) & 0x1f, frac = bits & 0x3ff, v;
+  if(exp === 0) v = (frac / 1024) * Math.pow(2, -14);
+  else if(exp === 31) v = frac ? NaN : Infinity;
+  else v = (1 + frac / 1024) * Math.pow(2, exp - 15);
+  return sign * v / 32;   /* custom exponent bias in DTFCurve */
+}
+
+/* o is the curve's absolute offset in the payload. */
+function parseAnimCurve(dv, o){
+  var curve = {
+    start: dv.getFloat32(o), end: dv.getFloat32(o + 4),
+    flags: dv.getUint8(o + 8), type: dv.getUint8(o + 9),
+    keyCount: dv.getUint16(o + 10), offset: o, keys: []
+  };
+  if(curve.type === 1){
+    curve.value = dv.getFloat32(o + 12);
+    curve.size = 16;
+    return curve;
+  }
+  var keySize = {2:20, 4:12, 8:12, 16:8}[curve.type];
+  if(!keySize) throw new Error("unknown DTFCurve type " + curve.type);
+  var pos = o + 12, i, h;
+  for(i=0;i<curve.keyCount;i++){
+    var t = dv.getFloat32(pos), coeffs;
+    if(curve.type === 2){
+      coeffs = [dv.getFloat32(pos+4), dv.getFloat32(pos+8),
+                dv.getFloat32(pos+12), dv.getFloat32(pos+16)];
+    } else if(curve.type === 4){
+      h = [animHalfFloat(dv.getUint16(pos+4)), animHalfFloat(dv.getUint16(pos+6)),
+           animHalfFloat(dv.getUint16(pos+8)), animHalfFloat(dv.getUint16(pos+10))];
+      coeffs = [h[1], h[0], h[3], h[2]];   /* pairs stored high,low */
+    } else if(curve.type === 8){
+      coeffs = [dv.getFloat32(pos+4), dv.getFloat32(pos+8)];
+    } else {   /* type 16 */
+      h = [animHalfFloat(dv.getUint16(pos+4)), animHalfFloat(dv.getUint16(pos+6))];
+      coeffs = [h[1], h[0]];
+    }
+    curve.keys.push({t:t, coeffs:coeffs});
+    pos += keySize;
+  }
+  curve.size = pos - o;
+  return curve;
+}
+
+function evaluateAnimCurve(curve, t){
+  if(curve.type === 1) return curve.value;
+  var start = curve.start, end = curve.end, dur = end - start;
+  if(dur > 0){
+    var pre = curve.flags >> 4, post = curve.flags & 0xF;
+    if(t < start)
+      t = pre === 3 ? start + (((t - start) % dur) + dur) % dur : start;
+    else if(t > end)
+      t = post === 3 ? start + (((t - start) % dur) + dur) % dur : end;
+  }
+  var keys = curve.keys;
+  if(!keys.length) return 0;
+  var prevT = start, seg = keys[keys.length - 1], i;
+  for(i=0;i<keys.length;i++){
+    if(keys[i].t > t){ seg = keys[i]; break; }
+    prevT = keys[i].t;
+  }
+  var span = seg.t - prevT;
+  var u = span > 0 ? (t - prevT) / span : 0;
+  var c = seg.coeffs;
+  if(c.length === 2) return c[0] * u + c[1];
+  return ((c[0] * u + c[1]) * u + c[2]) * u + c[3];
+}
+
+function animPathName(path){
+  var parts = path.split(/[\\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+/* Header only (path/name/duration/group span) — cheap enough to run
+   over every class-79 record in a level for the animation picker. */
+function parseHAnimHeader(payload){
+  var dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  var pathLen = payload[8], path = "", i;
+  for(i=0;i<pathLen;i++) path += String.fromCharCode(payload[9 + i]);
+  var blob = 9 + pathLen;
+  var groupCount = payload[blob + 12], pos = blob + 16, maxJoint = -1;
+  for(i=0;i<groupCount;i++){
+    var joint = dv.getUint16(pos + 2), nchan = dv.getUint16(pos + 4);
+    if(joint > maxJoint) maxJoint = joint;
+    pos += 8 + 8 * nchan;
+  }
+  return {
+    path: path, name: animPathName(path),
+    duration: dv.getFloat32(blob + 8),
+    blobSize: dv.getUint32(blob),
+    groupCount: groupCount, maxJoint: maxJoint
+  };
+}
+
+function parseHAnim(payload){
+  var dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  var header = parseHAnimHeader(payload);
+  var blob = 9 + payload[8], pos = blob + 16, groups = [], g, i;
+  for(g=0;g<header.groupCount;g++){
+    var joint = dv.getUint16(pos + 2), nchan = dv.getUint16(pos + 4);
+    var channels = [];
+    for(i=0;i<nchan;i++){
+      var word = dv.getUint32(pos + 8 + i * 8);
+      var off = dv.getUint32(pos + 12 + i * 8);
+      channels.push({
+        channel: word & 0xFF,
+        curve: parseAnimCurve(dv, blob + off)
+      });
+    }
+    groups.push({
+      joint: joint, groupFlags: dv.getUint16(pos + 6), channels: channels
+    });
+    pos += 8 + 8 * nchan;
+  }
+  return {
+    instanceId: dv.getInt32(0), path: header.path, name: header.name,
+    duration: header.duration, blobSize: header.blobSize, groups: groups
+  };
+}
+
+/* Model↔animation association by source-path owner: strip from the
+   first model/animations/anim/gc segment. Matches a same-level model
+   for 3,946/4,016 Scaler and 4,474/4,637 Unmasked animations; the
+   rest belong to props whose model lives in another level. */
+function animOwner(path){
+  var parts = String(path || "").toLowerCase().split("\\");
+  for(var i=0;i<parts.length;i++){
+    var p = parts[i];
+    if((p === "model" || p === "animations" || p === "anim" ||
+        p === "animation" || p === "gc") && i > 0)
+      return parts.slice(0, i).join("\\");
+  }
+  return null;
+}
+
+/* DTMatrix: 16 floats, basis rows m[0:3]/m[4:7]/m[8:11], translation
+   m[12:15], row-vector convention (v' = v·M), so mul(a,b) applies a
+   first, then b. */
+function matMulDT(a, b){
+  var out = new Array(16), r, c, k, s;
+  for(r=0;r<4;r++) for(c=0;c<4;c++){
+    s = 0;
+    for(k=0;k<4;k++) s += a[r*4 + k] * b[k*4 + c];
+    out[r*4 + c] = s;
+  }
+  return out;
+}
+
+function eulerToMatrixDT(ex, ey, ez){
+  var cx = Math.cos(ex/2), sx = Math.sin(ex/2);
+  var cy = Math.cos(ey/2), sy = Math.sin(ey/2);
+  var cz = Math.cos(ez/2), sz = Math.sin(ez/2);
+  var x = sx*cy*cz - cx*sy*sz;
+  var y = cx*sy*cz + sx*cy*sz;
+  var z = cx*cy*sz - sx*sy*cz;
+  var w = cx*cy*cz + sx*sy*sz;
+  return [
+    1-2*(y*y+z*z), 2*(x*y+z*w),   2*(x*z-y*w),   0,
+    2*(x*y-z*w),   1-2*(x*x+z*z), 2*(y*z+x*w),   0,
+    2*(x*z+y*w),   2*(y*z-x*w),   1-2*(x*x+y*y), 0,
+    0, 0, 0, 1
+  ];
+}
+
+function localMatrixDT(scale, trans, euler){
+  var m = eulerToMatrixDT(euler[0], euler[1], euler[2]);
+  for(var r=0;r<3;r++) for(var c=0;c<3;c++) m[r*4 + c] *= scale[r];
+  m[12] = trans[0]; m[13] = trans[1]; m[14] = trans[2];
+  return m;
+}
+
+/* {joint: [scale, trans, euler]} at time t; unanimated channels keep
+   DTAnimTransfo defaults (scale 1, trans/euler 0). */
+function sampleAnimation(anim, t){
+  var out = {};
+  anim.groups.forEach(function(g){
+    var vals = [1,1,1, 0,0,0, 0,0,0];
+    g.channels.forEach(function(ch){
+      if(ch.channel <= 8) vals[ch.channel] = evaluateAnimCurve(ch.curve, t);
+    });
+    out[g.joint] = [vals.slice(0,3), vals.slice(3,6), vals.slice(6,9)];
+  });
+  return out;
+}
+
+/* World matrix per joint. Animated joints use sampled scale/trans/
+   euler; unanimated joints keep their bind local matrix. */
+function poseJointMatrices(model, anim, t){
+  var sampled = anim ? sampleAnimation(anim, t) : {};
+  var world = new Array(model.jointCount), visiting = {};
+  function compute(i){
+    if(world[i]) return world[i];
+    if(visiting[i])   /* corrupt parent cycle: identity, don't hang */
+      return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+    visiting[i] = true;
+    var local;
+    if(sampled[i]){
+      var s = sampled[i];
+      local = localMatrixDT(s[0], s[1], s[2]);
+    } else {
+      local = Array.prototype.slice.call(
+        model.jointMatrices.subarray(i*16, i*16 + 16));
+    }
+    var p = model.jointParents[i];
+    world[i] = (p < 0 || p >= model.jointCount)
+      ? local : matMulDT(local, compute(p));
+    visiting[i] = false;
+    return world[i];
+  }
+  for(var i=0;i<model.jointCount;i++) compute(i);
+  return world;
+}
+
+/* Skinning matrix per joint: inverse_bind · world. */
+function skinMatricesDT(model, world){
+  var inv = model.inverseMatrices;
+  if(!inv || inv.length !== model.jointCount * 16) return world;
+  var out = new Array(model.jointCount);
+  for(var i=0;i<model.jointCount;i++)
+    out[i] = matMulDT(
+      Array.prototype.slice.call(inv.subarray(i*16, i*16 + 16)), world[i]);
+  return out;
+}
+
+/* Pose one mesh into outPos at posOff (floats). Skinned vertices blend
+   up to 4 bone skin matrices by weight (bone indices index the
+   surface's joint list, weights normalized by their sum); other
+   meshes transform by their surface's first joint world matrix.
+   When bindNrm/outNrm are given, normals are posed by the same basis
+   blend (bindNrm is the full bind-normal array, read at nrmOff). */
+function poseMeshInto(mesh, world, skin, outPos, posOff, bindNrm, outNrm, nrmOff){
+  var pos = mesh.pos, n = mesh.vertexCount, ji = mesh.jointIndices;
+  var i, k;
+  function writeNormal(i, ax, ay, az, wsum){
+    var o = nrmOff + i*3;
+    var len = Math.sqrt(ax*ax + ay*ay + az*az);
+    if(wsum > 0 && len > 1e-12){
+      outNrm[o] = ax/len; outNrm[o+1] = ay/len; outNrm[o+2] = az/len;
+    } else {
+      outNrm[o] = bindNrm[o]; outNrm[o+1] = bindNrm[o+1];
+      outNrm[o+2] = bindNrm[o+2];
+    }
+  }
+  if(mesh.skinSurface && mesh.weights && mesh.bones){
+    for(i=0;i<n;i++){
+      var x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+      var ax=0, ay=0, az=0, anx=0, any=0, anz=0, wsum=0;
+      var nx=0, ny=0, nz=0;
+      if(bindNrm){
+        var no = nrmOff + i*3;
+        nx = bindNrm[no]; ny = bindNrm[no+1]; nz = bindNrm[no+2];
+      }
+      for(k=0;k<4;k++){
+        var w = mesh.weights[i*4 + k];
+        if(!w) continue;
+        var b = mesh.bones[i*4 + k];
+        var joint = (ji && b < ji.length) ? ji[b] : b;
+        var m = skin[joint];
+        if(!m) continue;
+        ax += w * (x*m[0] + y*m[4] + z*m[8]  + m[12]);
+        ay += w * (x*m[1] + y*m[5] + z*m[9]  + m[13]);
+        az += w * (x*m[2] + y*m[6] + z*m[10] + m[14]);
+        if(bindNrm){
+          anx += w * (nx*m[0] + ny*m[4] + nz*m[8]);
+          any += w * (nx*m[1] + ny*m[5] + nz*m[9]);
+          anz += w * (nx*m[2] + ny*m[6] + nz*m[10]);
+        }
+        wsum += w;
+      }
+      var o = posOff + i*3;
+      if(wsum > 0){
+        outPos[o] = ax/wsum; outPos[o+1] = ay/wsum; outPos[o+2] = az/wsum;
+      } else {
+        outPos[o] = x; outPos[o+1] = y; outPos[o+2] = z;
+      }
+      if(bindNrm && outNrm) writeNormal(i, anx, any, anz, wsum);
+    }
+  } else if(ji && ji.length && world[ji[0]]){
+    var wm = world[ji[0]];
+    for(i=0;i<n;i++){
+      var px = pos[i*3], py = pos[i*3+1], pz = pos[i*3+2];
+      var po = posOff + i*3;
+      outPos[po]   = px*wm[0] + py*wm[4] + pz*wm[8]  + wm[12];
+      outPos[po+1] = px*wm[1] + py*wm[5] + pz*wm[9]  + wm[13];
+      outPos[po+2] = px*wm[2] + py*wm[6] + pz*wm[10] + wm[14];
+      if(bindNrm && outNrm){
+        var qo = nrmOff + i*3;
+        var qx = bindNrm[qo], qy = bindNrm[qo+1], qz = bindNrm[qo+2];
+        writeNormal(i,
+          qx*wm[0] + qy*wm[4] + qz*wm[8],
+          qx*wm[1] + qy*wm[5] + qz*wm[9],
+          qx*wm[2] + qy*wm[6] + qz*wm[10], 1);
+      }
+    }
+  } else {
+    outPos.set(pos, posOff);
+    if(bindNrm && outNrm && outNrm !== bindNrm)
+      outNrm.set(bindNrm.subarray(nrmOff, nrmOff + n*3), nrmOff);
+  }
+}
+
+/* Posed positions for every LOD-0 mesh (fresh arrays) — the direct
+   counterpart of animation.py pose_model, used for verification. */
+function poseModelPositions(model, anim, t){
+  var world = poseJointMatrices(model, anim, t);
+  var skin = skinMatricesDT(model, world);
+  return model.meshes.map(function(mesh){
+    var out = new Float32Array(mesh.vertexCount * 3);
+    poseMeshInto(mesh, world, skin, out, 0, null, null, 0);
+    return out;
+  });
+}
+/* ANIMATION-DECODER-END */
+
+/* =====================================================================
+   App state + file loading
+   ===================================================================== */
+
+var TEX_CAP = 600, REC_CAP = 1000;
+var state = {
+  levels: new Map(),       /* key -> {key,name,textures,records,files:Set,versions:Set} */
+  selected: "__all__",
+  tab: "textures",
+  search: "",
+  classFilter: "",
+  errors: [],
+  fileCount: 0,
+  selectedTex: null,
+  selectedRec: null,
+  flipVertical: true,
+  modelRec: null,          /* class-91 record shown in 3D; null = static level */
+  showTextures3d: true,
+  wireframe3d: false,
+  vertexColors3d: true,
+  lighting3d: true,
+  animations3d: true,      /* off = bind pose */
+  animRec: null,           /* selected class-79 record for modelRec */
+  animList: [],            /* [{rec, header, owner}] for modelRec */
+  animModelRec: null,      /* model animList was built for */
+  animTime: 0,
+  animPlaying: false,
+  animLoop: true,
+  animSpeed: 1,
+  animUnmatched: 0         /* level anims whose model isn't in the level */
+};
+
+var $ = function(id){ return document.getElementById(id); };
+
+function fmtNum(n){ return n.toLocaleString("en-US"); }
+function fmtBytes(n){
+  if(n < 1024) return n + " B";
+  if(n < 1024*1024) return (n/1024).toFixed(1) + " KB";
+  return (n/(1024*1024)).toFixed(2) + " MB";
+}
+function esc(s){
+  return String(s).replace(/[&<>"']/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  });
+}
+
+/* level/<LEVEL...>/(gen|EN|FR)/file  ->  LEVEL... ; else loose */
+function levelNameForPath(path){
+  var parts = path.split("/").filter(Boolean);
+  for(var i=0;i<parts.length;i++){
+    if(parts[i].toLowerCase() === "level"){
+      for(var j=i+2;j<parts.length-1;j++){
+        var seg = parts[j].toLowerCase();
+        if(seg==="gen" || seg==="en" || seg==="fr"){
+          return parts.slice(i+1, j).join("/");
+        }
+      }
+      break;
+    }
+  }
+  return "(loose files)";
+}
+
+function getLevel(name){
+  if(!state.levels.has(name)){
+    state.levels.set(name, {
+      key:name, name:name, textures:[], records:[],
+      files:new Set(), versions:new Set()
+    });
+  }
+  return state.levels.get(name);
+}
+
+function gameNameForVersion(v){
+  if(v === 25719) return "Scaler";
+  if(v === 25923) return "Unmasked";
+  return null;
+}
+
+function ingestFile(file, path){
+  var lower = file.name.toLowerCase();
+  var isHTD = lower.endsWith(".htd"), isGHR = lower.endsWith(".ghr");
+  if(!isHTD && !isGHR) return Promise.resolve(false);
+  return file.arrayBuffer().then(function(buf){
+    var level = getLevel(levelNameForPath(path));
+    level.files.add(path);
+    state.fileCount++;
+    if(isHTD){
+      var textures = parseHTD(buf);
+      textures.forEach(function(t){
+        t.sourceFile = file.name; t.path = path; t.level = level.name;
+        level.textures.push(t);
+      });
+    } else {
+      var ghr = parseGHR(buf);
+      level.versions.add(ghr.version);
+      ghr.records.forEach(function(r){
+        r.sourceFile = file.name; r.path = path; r.level = level.name;
+        r.version = ghr.version;
+        level.records.push(r);
+      });
+    }
+    return true;
+  }).catch(function(err){
+    console.warn("Planetarium: skipping " + path + " — " + err.message);
+    state.errors.push({path:path, message:err.message});
+    return false;
+  });
+}
+
+function ingestList(items){
+  /* items: [{file, path}] */
+  var chain = Promise.resolve(), loaded = 0;
+  items.forEach(function(item){
+    chain = chain.then(function(){
+      return ingestFile(item.file, item.path).then(function(ok){ if(ok) loaded++; });
+    });
+  });
+  return chain.then(function(){ return loaded; });
+}
+
+function setBusy(msg){
+  $("totals").innerHTML = "<span>" + esc(msg) + "</span>";
+}
+
+function finishLoad(){
+  if(state.levels.size === 0){
+    renderTotals();
+    return;
+  }
+  /* Drop empty levels created by failed parses with no content. */
+  state.levels.forEach(function(lv, key){
+    if(lv.textures.length===0 && lv.records.length===0) state.levels.delete(key);
+  });
+  if(state.levels.size === 0){
+    $("layout").hidden = true;
+    $("emptyMain").hidden = false;
+    renderTotals();
+    return;
+  }
+  if(state.selected !== "__all__" && !state.levels.has(state.selected))
+    state.selected = "__all__";
+  $("emptyMain").hidden = true;
+  $("layout").hidden = false;
+  renderAll();
+}
+
+function loadItems(items, label){
+  var relevant = items.filter(function(it){
+    var n = it.file.name.toLowerCase();
+    return n.endsWith(".ghr") || n.endsWith(".htd");
+  });
+  if(relevant.length === 0){
+    setBusy("No .ghr or .htd files found in that selection — try the extracted game folder (the one containing files/ and sys/).");
+    return;
+  }
+  setBusy("Parsing " + fmtNum(relevant.length) + " files" + (label ? " from " + label : "") + "…");
+  ingestList(relevant).then(finishLoad);
+}
+
+/* ---------- pickers ---------- */
+$("folderInput").addEventListener("change", function(e){
+  var items = Array.prototype.map.call(e.target.files, function(f){
+    return {file:f, path:f.webkitRelativePath || f.name};
+  });
+  e.target.value = "";
+  loadItems(items, "folder");
+});
+$("filesInput").addEventListener("change", function(e){
+  var items = Array.prototype.map.call(e.target.files, function(f){
+    return {file:f, path:f.name};
+  });
+  e.target.value = "";
+  loadItems(items, "");
+});
+function openFolder(){ $("folderInput").click(); }
+function openFiles(){ $("filesInput").click(); }
+$("openFolderBtn").addEventListener("click", openFolder);
+$("openFilesBtn").addEventListener("click", openFiles);
+$("emptyFolderBtn").addEventListener("click", openFolder);
+$("emptyFilesBtn").addEventListener("click", openFiles);
+
+function updateCloseButton(){
+  $("closeBtn").hidden = state.levels.size === 0;
+}
+
+function closeFolderFiles(){
+  destroy3d();
+  state.levels.clear();
+  state.selected = "__all__";
+  state.tab = "textures";
+  state.search = "";
+  state.classFilter = "";
+  state.errors = [];
+  state.fileCount = 0;
+  state.selectedTex = null;
+  state.selectedRec = null;
+  state.flipVertical = true;
+  state.modelRec = null;
+  state.showTextures3d = true;
+  state.wireframe3d = false;
+  state.vertexColors3d = true;
+  state.lighting3d = true;
+  state.animations3d = true;
+  state.animRec = null;
+  state.animList = [];
+  state.animModelRec = null;
+  state.animTime = 0;
+  state.animPlaying = false;
+  state.animLoop = true;
+  state.animSpeed = 1;
+  state.animUnmatched = 0;
+  $("animSpeed").value = "1";
+  $("animBar").hidden = true;
+  $("animToggle").hidden = true;
+  refreshAnimControls();
+  updateFlipToggle();
+  update3dToggles();
+  clearTimeout(searchTimer);
+  $("search").value = "";
+  $("classFilter").innerHTML = "";
+  $("classFilter").hidden = true;
+  $("levelList").innerHTML = "";
+  $("content").innerHTML = "";
+  $("scopeLine").innerHTML = "";
+  $("totals").innerHTML = "";
+  $("tabTextures").classList.add("active");
+  $("tabRecords").classList.remove("active");
+  $("tab3d").classList.remove("active");
+  $("tabTextures").setAttribute("aria-selected", "true");
+  $("tabRecords").setAttribute("aria-selected", "false");
+  $("tab3d").setAttribute("aria-selected", "false");
+  var detail = $("detail");
+  detail.classList.remove("open");
+  detail.setAttribute("aria-hidden", "true");
+  detail.innerHTML = "";
+  $("layout").hidden = true;
+  $("emptyMain").hidden = false;
+  $("folderInput").value = "";
+  $("filesInput").value = "";
+  updateCloseButton();
+  window.scrollTo(0, 0);
+}
+$("closeBtn").addEventListener("click", closeFolderFiles);
+
+/* ---------- drag & drop (files and folders) ---------- */
+var dragDepth = 0;
+window.addEventListener("dragenter", function(e){
+  e.preventDefault(); dragDepth++;
+  document.body.classList.add("dragging");
+});
+window.addEventListener("dragover", function(e){ e.preventDefault(); });
+window.addEventListener("dragleave", function(e){
+  e.preventDefault();
+  if(--dragDepth <= 0){ dragDepth = 0; document.body.classList.remove("dragging"); }
+});
+window.addEventListener("drop", function(e){
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove("dragging");
+  var dt = e.dataTransfer;
+  var entries = [];
+  if(dt.items){
+    for(var i=0;i<dt.items.length;i++){
+      var en = dt.items[i].webkitGetAsEntry && dt.items[i].webkitGetAsEntry();
+      if(en) entries.push(en);
+    }
+  }
+  if(entries.length){
+    setBusy("Scanning dropped folder…");
+    var items = [];
+    Promise.all(entries.map(function(en){ return walkEntry(en, "", items); }))
+      .then(function(){ loadItems(items, "drop"); });
+  } else if(dt.files && dt.files.length){
+    loadItems(Array.prototype.map.call(dt.files, function(f){
+      return {file:f, path:f.name};
+    }), "drop");
+  }
+});
+
+function walkEntry(entry, prefix, items){
+  var path = prefix ? prefix + "/" + entry.name : entry.name;
+  if(entry.isFile){
+    return new Promise(function(resolve){
+      entry.file(function(f){ items.push({file:f, path:path}); resolve(); },
+                 function(){ resolve(); });
+    });
+  }
+  if(entry.isDirectory){
+    return new Promise(function(resolve){
+      var reader = entry.createReader(), all = [];
+      (function readBatch(){
+        reader.readEntries(function(batch){
+          if(batch.length === 0){
+            Promise.all(all.map(function(en){ return walkEntry(en, path, items); }))
+              .then(resolve);
+          } else {
+            all = all.concat(Array.prototype.slice.call(batch));
+            readBatch();
+          }
+        }, function(){ resolve(); });
+      })();
+    });
+  }
+  return Promise.resolve();
+}
+
+/* =====================================================================
+   Rendering
+   ===================================================================== */
+
+function sortedLevels(){
+  return Array.from(state.levels.values()).sort(function(a,b){
+    if(a.name === "(loose files)") return 1;
+    if(b.name === "(loose files)") return -1;
+    return a.name.localeCompare(b.name, undefined, {numeric:true, sensitivity:"base"});
+  });
+}
+
+function scopeLevels(){
+  if(state.selected === "__all__") return sortedLevels();
+  var lv = state.levels.get(state.selected);
+  return lv ? [lv] : [];
+}
+function scopeTextures(){
+  var out = [];
+  scopeLevels().forEach(function(lv){ out = out.concat(lv.textures); });
+  return out;
+}
+function scopeRecords(){
+  var out = [];
+  scopeLevels().forEach(function(lv){ out = out.concat(lv.records); });
+  return out;
+}
+
+function renderTotals(){
+  updateCloseButton();
+  var tex = 0, rec = 0;
+  state.levels.forEach(function(lv){ tex += lv.textures.length; rec += lv.records.length; });
+  if(state.fileCount === 0 && state.errors.length === 0){ $("totals").innerHTML = ""; return; }
+  var html =
+    "<span><b>" + fmtNum(state.levels.size) + "</b> levels</span>" +
+    "<span><b>" + fmtNum(state.fileCount) + "</b> files parsed</span>" +
+    "<span><b>" + fmtNum(tex) + "</b> textures</span>" +
+    "<span><b>" + fmtNum(rec) + "</b> level records</span>";
+  if(state.errors.length){
+    html += '<span class="warn">' + fmtNum(state.errors.length) +
+      " file(s) skipped (parse error — see console)</span>";
+  }
+  $("totals").innerHTML = html;
+}
+
+function renderSidebar(){
+  var levels = sortedLevels();
+  var totalTex = 0, totalRec = 0;
+  levels.forEach(function(lv){ totalTex += lv.textures.length; totalRec += lv.records.length; });
+  var html = levelButton("__all__", "All levels", totalRec, totalTex);
+  levels.forEach(function(lv){
+    html += levelButton(lv.key, lv.name, lv.records.length, lv.textures.length);
+  });
+  $("levelList").innerHTML = html;
+  Array.prototype.forEach.call($("levelList").querySelectorAll(".level-btn"), function(btn){
+    btn.addEventListener("click", function(){
+      state.selected = btn.getAttribute("data-level");
+      state.classFilter = "";
+      state.modelRec = null;
+      closeDetail();
+      renderAll();
+    });
+  });
+}
+function levelButton(key, name, rec, tex){
+  var active = state.selected === key ? " active" : "";
+  return '<button type="button" class="level-btn' + active + '" data-level="' + esc(key) + '">' +
+    '<span class="lname">' + esc(name) + "</span>" +
+    '<span class="lmeta">' + fmtNum(rec) + " records · " + fmtNum(tex) + " textures</span>" +
+    "</button>";
+}
+
+function renderAll(){
+  renderTotals();
+  renderSidebar();
+  renderContent();
+}
+
+function renderContent(){
+  var isTex = state.tab === "textures";
+  var isRec = state.tab === "records";
+  var is3d = state.tab === "3d";
+  if(!is3d) destroy3d();
+  $("tabTextures").classList.toggle("active", isTex);
+  $("tabRecords").classList.toggle("active", isRec);
+  $("tab3d").classList.toggle("active", is3d);
+  $("tabTextures").setAttribute("aria-selected", isTex);
+  $("tabRecords").setAttribute("aria-selected", isRec);
+  $("tab3d").setAttribute("aria-selected", is3d);
+  $("classFilter").hidden = !isRec;
+  $("flipToggle").hidden = !isTex;
+  $("search").hidden = is3d;
+  $("modelPicker").hidden = !is3d;
+  $("texToggle").hidden = !is3d;
+  $("wireToggle").hidden = !is3d;
+  $("vcToggle").hidden = !is3d;
+  $("lightToggle").hidden = !is3d;
+  $("animToggle").hidden = !is3d;
+  $("animBar").hidden = !is3d;
+  $("frameBtn").hidden = !is3d;
+  $("search").placeholder = isTex
+    ? "Search textures by name…"
+    : "Search class, label, or instance id…";
+  if(isTex) renderTextures();
+  else if(isRec) renderRecords();
+  else render3d();
+}
+
+function scopeLabel(){
+  return state.selected === "__all__" ? "All levels" : state.selected;
+}
+
+function renderTextures(){
+  var q = state.search.trim().toLowerCase();
+  var all = scopeTextures();
+  var filtered = q ? all.filter(function(t){
+    return t.name.toLowerCase().indexOf(q) >= 0 ||
+           t.sourceFile.toLowerCase().indexOf(q) >= 0;
+  }) : all;
+  var shown = filtered.slice(0, TEX_CAP);
+
+  var line = "<b>" + esc(scopeLabel()) + "</b> — " + fmtNum(filtered.length) +
+    " texture" + (filtered.length===1?"":"s");
+  if(q) line += " matching “" + esc(state.search.trim()) + "”";
+  if(filtered.length > TEX_CAP)
+    line += ' · <span class="cap">showing first ' + TEX_CAP + " — search to narrow down</span>";
+  $("scopeLine").innerHTML = line;
+
+  var content = $("content");
+  if(shown.length === 0){
+    content.innerHTML = '<div class="no-results">No textures here' +
+      (q ? " match that search." : " — this level has no .htd loaded.") + "</div>";
+    return;
+  }
+  var grid = document.createElement("div");
+  grid.className = "tex-grid";
+  shown.forEach(function(tex){
+    var card = document.createElement("button");
+    card.type = "button";
+    card.className = "tex-card" + (state.selectedTex === tex ? " selected" : "");
+    var thumb = document.createElement("div");
+    thumb.className = "tex-thumb";
+    try{
+      var full = orientedCanvas(tex);
+      var view = full;
+      if(tex.width > 256 || tex.height > 256){
+        view = document.createElement("canvas");
+        var scale = Math.min(256/tex.width, 256/tex.height);
+        view.width = Math.max(1, Math.round(tex.width*scale));
+        view.height = Math.max(1, Math.round(tex.height*scale));
+        view.getContext("2d").drawImage(full, 0, 0, view.width, view.height);
+      }
+      view.setAttribute("role","img");
+      view.setAttribute("aria-label", tex.name);
+      thumb.appendChild(view);
+    }catch(err){
+      thumb.textContent = "decode error";
+      console.warn("Planetarium: texture decode failed", tex.name, err);
+    }
+    card.appendChild(thumb);
+    var name = document.createElement("div");
+    name.className = "tex-name"; name.textContent = tex.name || "(unnamed)";
+    card.appendChild(name);
+    var meta = document.createElement("div");
+    meta.className = "tex-meta";
+    meta.innerHTML = tex.width + "×" + tex.height +
+      ' · <span class="fmt">' + esc(tex.formatName) + "</span>" +
+      (tex.mipmaps ? " · mips" : "") + "<br>" + esc(tex.sourceFile) +
+      (state.selected === "__all__" ? " · " + esc(tex.level) : "");
+    card.appendChild(meta);
+    card.addEventListener("click", function(){ openTextureDetail(tex); });
+    grid.appendChild(card);
+  });
+  content.innerHTML = "";
+  content.appendChild(grid);
+}
+
+function renderClassFilter(records){
+  var counts = new Map();
+  records.forEach(function(r){
+    var key = String(r.classId);
+    if(!counts.has(key)) counts.set(key, {id:r.classId, name:r.className, n:0});
+    counts.get(key).n++;
+  });
+  var opts = Array.from(counts.values()).sort(function(a,b){ return b.n - a.n; });
+  var sel = $("classFilter");
+  var html = '<option value="">All classes (' + fmtNum(records.length) + ")</option>";
+  opts.forEach(function(o){
+    html += '<option value="' + o.id + '"' +
+      (state.classFilter === String(o.id) ? " selected" : "") + ">" +
+      o.id + " · " + esc(o.name) + " (" + fmtNum(o.n) + ")</option>";
+  });
+  sel.innerHTML = html;
+  sel.value = state.classFilter;
+}
+
+function renderRecords(){
+  var all = scopeRecords();
+  renderClassFilter(all);
+  var q = state.search.trim().toLowerCase();
+  var filtered = all.filter(function(r){
+    if(state.classFilter && String(r.classId) !== state.classFilter) return false;
+    if(!q) return true;
+    return r.className.toLowerCase().indexOf(q) >= 0 ||
+           r.label.toLowerCase().indexOf(q) >= 0 ||
+           String(r.instanceId) === q ||
+           String(r.classId) === q;
+  });
+  var shown = filtered.slice(0, REC_CAP);
+
+  var line = "<b>" + esc(scopeLabel()) + "</b> — " + fmtNum(filtered.length) +
+    " record" + (filtered.length===1?"":"s");
+  if(state.classFilter){
+    var cn = GHR_CLASS_NAMES[state.classFilter] || ("CLASS_"+state.classFilter);
+    line += " of class " + esc(cn);
+  }
+  if(q) line += " matching “" + esc(state.search.trim()) + "”";
+  if(filtered.length > REC_CAP)
+    line += ' · <span class="cap">showing first ' + fmtNum(REC_CAP) + " — filter or search to narrow down</span>";
+  $("scopeLine").innerHTML = line;
+
+  var content = $("content");
+  if(shown.length === 0){
+    content.innerHTML = '<div class="no-results">No records here' +
+      ((q || state.classFilter) ? " match that filter." : " — this level has no .ghr loaded.") + "</div>";
+    return;
+  }
+  var html = '<div class="rec-wrap"><table><thead><tr>' +
+    '<th class="num">#</th><th class="num">Instance</th><th>Class</th><th>Label</th>' +
+    '<th class="num">Size</th></tr></thead><tbody>';
+  shown.forEach(function(r, i){
+    var isPath = r.label.indexOf("\\") >= 0 || r.label.indexOf("/") >= 0;
+    html += '<tr data-row="' + i + '"' + (state.selectedRec === r ? ' class="selected"' : "") + ">" +
+      '<td class="num">' + r.index + "</td>" +
+      '<td class="num">' + r.instanceId + "</td>" +
+      '<td><span class="cls-id">' + r.classId + '</span><span class="cls-name">' +
+        esc(r.className) + "</span></td>" +
+      "<td>" + (r.label
+        ? '<span class="rec-label' + (isPath ? " path" : "") + '">' + esc(r.label) + "</span>"
+        : '<span class="none">—</span>') +
+        (state.selected === "__all__"
+          ? ' <span class="none" style="font-size:12px">· ' + esc(r.level) + "</span>" : "") +
+      "</td>" +
+      '<td class="num">' + fmtBytes(r.size) + "</td></tr>";
+  });
+  html += "</tbody></table></div>";
+  content.innerHTML = html;
+  Array.prototype.forEach.call(content.querySelectorAll("tbody tr"), function(tr){
+    tr.addEventListener("click", function(){
+      openRecordDetail(shown[Number(tr.getAttribute("data-row"))]);
+    });
+  });
+}
+
+/* ---------- tabs / search / filter ---------- */
+function switchTab(tab){
+  if(tab === "3d" && state.selected === "__all__"){
+    /* 3D shows one level; coming from "All levels", pick the first. */
+    var levels = sortedLevels();
+    if(levels.length){ state.selected = levels[0].key; state.modelRec = null; }
+    state.tab = "3d";
+    renderAll();
+    return;
+  }
+  state.tab = tab; renderContent();
+}
+$("tabTextures").addEventListener("click", function(){ switchTab("textures"); });
+$("tabRecords").addEventListener("click", function(){ switchTab("records"); });
+$("tab3d").addEventListener("click", function(){ switchTab("3d"); });
+var searchTimer = null;
+$("search").addEventListener("input", function(e){
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(function(){
+    state.search = e.target.value;
+    renderContent();
+  }, 140);
+});
+$("classFilter").addEventListener("change", function(e){
+  state.classFilter = e.target.value;
+  renderContent();
+});
+function updateFlipToggle(){
+  $("flipToggle").setAttribute("aria-pressed", state.flipVertical ? "true" : "false");
+}
+$("flipToggle").addEventListener("click", function(){
+  state.flipVertical = !state.flipVertical;
+  updateFlipToggle();
+  if(state.tab === "textures") renderContent();
+  if(state.selectedTex && $("detail").classList.contains("open"))
+    refreshDetailPreview(state.selectedTex);
+});
+
+/* =====================================================================
+   3D view — WebGL, batched by texture. Color is texture × vertex color ×
+   material color, optionally × viewer lighting (ambient + directional,
+   toggleable; off is the flat unlit look). Textures upload in raw stored orientation and UVs
+   are used as-is: game v=0 is the image bottom, which is the top row
+   of the stored (upside-down) texture — exactly what WebGL samples at
+   v=0 without UNPACK_FLIP_Y. So models are correctly textured
+   regardless of the 2D flip toggle.
+   ===================================================================== */
+
+var view3d = null;   /* {canvas, gl, prog, loc, groups, camera, ...} */
+
+function update3dToggles(){
+  $("texToggle").setAttribute("aria-pressed", state.showTextures3d ? "true" : "false");
+  $("wireToggle").setAttribute("aria-pressed", state.wireframe3d ? "true" : "false");
+  $("vcToggle").setAttribute("aria-pressed", state.vertexColors3d ? "true" : "false");
+  $("lightToggle").setAttribute("aria-pressed", state.lighting3d ? "true" : "false");
+  $("animToggle").setAttribute("aria-pressed", state.animations3d ? "true" : "false");
+  $("animLoopToggle").setAttribute("aria-pressed", state.animLoop ? "true" : "false");
+}
+$("texToggle").addEventListener("click", function(){
+  state.showTextures3d = !state.showTextures3d; update3dToggles(); draw3d();
+});
+$("wireToggle").addEventListener("click", function(){
+  state.wireframe3d = !state.wireframe3d; update3dToggles(); draw3d();
+});
+$("vcToggle").addEventListener("click", function(){
+  state.vertexColors3d = !state.vertexColors3d; update3dToggles(); draw3d();
+});
+$("lightToggle").addEventListener("click", function(){
+  state.lighting3d = !state.lighting3d; update3dToggles(); draw3d();
+});
+$("frameBtn").addEventListener("click", function(){ frameAll3d(); });
+$("modelPicker").addEventListener("change", function(e){
+  if(!view3d) return;
+  var idx = Number(e.target.value);
+  state.modelRec = idx >= 0 ? view3d.models[idx] : null;
+  render3d();
+});
+
+function destroy3d(){
+  stopAnimLoop();
+  stopCameraLoop();
+  if(view3d && view3d.motion){
+    view3d.motion.keys.clear();
+    view3d.motion.vel = [0,0,0];
+    view3d.motion.yawVel = 0; view3d.motion.pitchVel = 0;
+  }
+  if(!view3d) return;
+  if(view3d.resizeObs) view3d.resizeObs.disconnect();
+  var ext = view3d.gl && view3d.gl.getExtension("WEBGL_lose_context");
+  if(ext) ext.loseContext();
+  view3d = null;
+}
+
+/* ---------- animation playback ----------
+   CPU skinning per frame into dynamic buffers (single models are a
+   few thousand vertices). Static level geometry is never re-skinned.
+   Animations toggle off restores the exact bind pose. Root motion is
+   kept as decoded — walk cycles may translate away from the origin;
+   Frame all always frames the bind-pose bounds. */
+
+var animRafId = null, animLastTs = 0, animScrubbing = false;
+
+function prefersReducedMotion(){
+  return typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+function animHeaderOf(rec){
+  if(rec._animHeader === undefined){
+    try{ rec._animHeader = parseHAnimHeader(rec.payload); }
+    catch(err){ rec._animHeader = null; }
+  }
+  return rec._animHeader;
+}
+function animOf(rec){
+  if(!rec._anim) rec._anim = parseHAnim(rec.payload);
+  return rec._anim;
+}
+function animDuration(){
+  var h = state.animRec && animHeaderOf(state.animRec);
+  return h ? h.duration : 0;
+}
+
+function startAnimLoop(){
+  if(animRafId !== null) return;
+  animLastTs = 0;
+  animRafId = requestAnimationFrame(animTick);
+}
+function stopAnimLoop(){
+  if(animRafId !== null) cancelAnimationFrame(animRafId);
+  animRafId = null;
+  animLastTs = 0;
+}
+function animTick(ts){
+  animRafId = null;
+  if(!state.animPlaying || !state.animations3d || !state.animRec ||
+     state.tab !== "3d" || !view3d) return;
+  var dur = animDuration();
+  if(animLastTs && dur > 0){
+    state.animTime += (ts - animLastTs) / 1000 * state.animSpeed;
+    if(state.animTime >= dur){
+      if(state.animLoop) state.animTime %= dur;
+      else { state.animTime = dur; state.animPlaying = false; }
+    }
+  }
+  animLastTs = ts;
+  applyCurrentPose();
+  refreshAnimTimeUI();
+  if(state.animPlaying) animRafId = requestAnimationFrame(animTick);
+}
+
+/* Pose the current model scene at state.animTime (or bind pose when
+   animations are off / none selected), upload, and redraw. */
+function applyCurrentPose(){
+  if(!view3d || !view3d.scene) return;
+  var geom = state.modelRec && state.modelRec._geom;
+  if(state.modelRec && geom && view3d.scene.animatable){
+    var anim = null;
+    if(state.animations3d && state.animRec){
+      try{ anim = animOf(state.animRec); }
+      catch(err){
+        console.warn("Planetarium: animation decode failed", err);
+      }
+    }
+    poseScene3d(geom, anim, state.animTime);
+  }
+  draw3d();
+}
+function poseScene3d(model, anim, t){
+  var gl = view3d.gl, world = null, skin = null;
+  if(anim){
+    world = poseJointMatrices(model, anim, t);
+    skin = skinMatricesDT(model, world);
+  }
+  view3d.scene.groups.forEach(function(g){
+    if(!g.segments) return;
+    if(!anim){
+      g.posData.set(g.bindPos);
+      g.nrmData.set(g.bindNrm);
+    } else {
+      g.segments.forEach(function(seg){
+        poseMeshInto(seg.mesh, world, skin,
+          g.posData, seg.offset * 3, g.bindNrm, g.nrmData, seg.offset * 3);
+      });
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.posBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.posData);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.nrmBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.nrmData);
+  });
+}
+
+/* Build the animation list for the selected model (same-level
+   class-79 records whose path owner matches the model's, deduped by
+   path — the engine dedupes duplicates the same way), auto-select
+   idle/walk/first on model change, and start playback. Called from
+   render3d after the scene is built; also handles the static-level
+   and no-geometry cases by disabling the controls. */
+function setupAnimations(level){
+  stopAnimLoop();
+  state.animUnmatched = 0;
+  if(!level || !view3d || !view3d.scene){
+    state.animList = []; state.animRec = null; state.animModelRec = null;
+    state.animPlaying = false;
+    refreshAnimControls();
+    return;
+  }
+  var byPath = new Map();
+  level.records.forEach(function(r){
+    if(r.classId !== 79) return;
+    var h = animHeaderOf(r);
+    if(!h) return;
+    var key = h.path.toLowerCase();
+    if(!byPath.has(key))
+      byPath.set(key, {rec:r, header:h, owner:animOwner(h.path)});
+  });
+  var modelOwners = new Set();
+  level.records.forEach(function(r){
+    if(r.classId !== 91) return;
+    var o = animOwner(r.label);
+    if(o) modelOwners.add(o);
+  });
+  byPath.forEach(function(e){
+    if(!e.owner || !modelOwners.has(e.owner)) state.animUnmatched++;
+  });
+
+  if(!state.modelRec){
+    state.animList = []; state.animRec = null; state.animModelRec = null;
+    state.animPlaying = false;
+    refreshAnimControls();
+    return;
+  }
+  var owner = animOwner(state.modelRec.label);
+  var list = [];
+  byPath.forEach(function(e){ if(owner && e.owner === owner) list.push(e); });
+  list.sort(function(a, b){
+    return a.header.name.localeCompare(b.header.name, undefined,
+      {numeric:true, sensitivity:"base"}) ||
+      a.header.path.localeCompare(b.header.path);
+  });
+  state.animList = list;
+  var keep = state.animModelRec === state.modelRec &&
+    list.some(function(e){ return e.rec === state.animRec; });
+  state.animModelRec = state.modelRec;
+  if(!keep){
+    var pick = null, i;
+    for(i=0;i<list.length && !pick;i++)
+      if(/idle/i.test(list[i].header.name)) pick = list[i];
+    for(i=0;i<list.length && !pick;i++)
+      if(/walk/i.test(list[i].header.name)) pick = list[i];
+    if(!pick) pick = list[0] || null;
+    state.animRec = pick ? pick.rec : null;
+    state.animTime = 0;
+    state.animPlaying = !!(state.animations3d && state.animRec &&
+      animDuration() > 0 && !prefersReducedMotion());
+  }
+  refreshAnimControls();
+  applyCurrentPose();
+  if(state.animPlaying) startAnimLoop();
+}
+
+function refreshAnimTimeUI(){
+  var dur = animDuration();
+  var scrub = $("animScrub");
+  scrub.max = dur > 0 ? dur : 0;
+  if(!animScrubbing) scrub.value = Math.min(state.animTime, dur);
+  $("animTimeLabel").textContent =
+    state.animTime.toFixed(2) + " / " + dur.toFixed(2) + " s";
+  $("animPlayBtn").textContent = state.animPlaying ? "Pause" : "Play";
+}
+
+function refreshAnimControls(){
+  update3dToggles();
+  var isModel = !!(state.modelRec && view3d && view3d.scene);
+  var hasAnim = !!state.animRec, on = state.animations3d;
+  var picker = $("animPicker"), html = "";
+  if(!isModel){
+    html = "<option>Animations</option>";
+  } else if(!state.animList.length){
+    html = "<option>No animations found for this model</option>";
+  } else {
+    state.animList.forEach(function(e, i){
+      html += '<option value="' + i + '">' + esc(e.header.name) +
+        " (" + e.header.duration.toFixed(2) + " s)</option>";
+    });
+  }
+  picker.innerHTML = html;
+  if(isModel && state.animList.length){
+    var idx = state.animList.findIndex(function(e){
+      return e.rec === state.animRec;
+    });
+    picker.value = String(idx >= 0 ? idx : 0);
+  }
+  picker.disabled = !isModel || !state.animList.length;
+  $("animToggle").disabled = !isModel;
+  var playable = isModel && hasAnim && on && animDuration() > 0;
+  $("animPlayBtn").disabled = !playable;
+  $("animScrub").disabled = !playable;
+  $("animLoopToggle").disabled = !(isModel && hasAnim && on);
+  $("animSpeed").disabled = !(isModel && hasAnim && on);
+  $("animHint").textContent = !isModel
+    ? (state.modelRec ? "3D view unavailable."
+                      : "Select a model above to play its animations.")
+    : !state.animList.length
+      ? "Showing bind pose."
+      : !on
+        ? fmtNum(state.animList.length) + " animation" +
+          (state.animList.length === 1 ? "" : "s") +
+          " for this model — toggle Animations on to play."
+        : fmtNum(state.animList.length) + " animation" +
+          (state.animList.length === 1 ? "" : "s") + " for this model.";
+  refreshAnimTimeUI();
+}
+
+$("animToggle").addEventListener("click", function(){
+  state.animations3d = !state.animations3d;
+  if(state.animations3d && state.animRec && animDuration() > 0){
+    state.animPlaying = true;
+    startAnimLoop();
+  } else {
+    state.animPlaying = false;
+    stopAnimLoop();
+  }
+  refreshAnimControls();
+  applyCurrentPose();
+});
+$("animPicker").addEventListener("change", function(e){
+  var entry = state.animList[Number(e.target.value)];
+  if(!entry) return;
+  state.animRec = entry.rec;
+  state.animTime = 0;
+  state.animPlaying = !!(state.animations3d && animDuration() > 0);
+  refreshAnimControls();
+  applyCurrentPose();
+  if(state.animPlaying) startAnimLoop(); else stopAnimLoop();
+});
+function toggleAnimPlayback(){
+  if(state.animPlaying){
+    state.animPlaying = false;
+    stopAnimLoop();
+  } else {
+    if(!state.animLoop && state.animTime >= animDuration())
+      state.animTime = 0;   /* replay from the start */
+    state.animPlaying = true;
+    startAnimLoop();
+  }
+  refreshAnimTimeUI();
+}
+$("animPlayBtn").addEventListener("click", toggleAnimPlayback);
+$("animScrub").addEventListener("pointerdown", function(){
+  animScrubbing = true;
+});
+window.addEventListener("pointerup", function(){ animScrubbing = false; });
+$("animScrub").addEventListener("input", function(e){
+  state.animTime = parseFloat(e.target.value) || 0;
+  applyCurrentPose();
+  refreshAnimTimeUI();
+});
+$("animLoopToggle").addEventListener("click", function(){
+  state.animLoop = !state.animLoop;
+  update3dToggles();
+});
+$("animSpeed").addEventListener("change", function(e){
+  state.animSpeed = parseFloat(e.target.value) || 1;
+});
+
+function modelLabel(rec){
+  var base = (rec.label || "").split(/[\\\/]/).pop();
+  return (base || rec.className) + "  (#" + rec.instanceId + ")";
+}
+
+function render3d(){
+  var level = state.levels.get(state.selected);
+  var content = $("content");
+  if(!level){
+    destroy3d();
+    setupAnimations(null);
+    $("scopeLine").innerHTML = "<b>3D</b> — pick a level to render its geometry.";
+    content.innerHTML = '<div class="no-results">Pick a level on the left to see it in 3D.</div>';
+    return;
+  }
+  var statics = level.records.filter(function(r){ return r.classId === 24; });
+  statics.sort(function(a,b){ return b.size - a.size; });
+  var models = level.records.filter(function(r){ return r.classId === 91; });
+  models.sort(function(a,b){
+    return modelLabel(a).localeCompare(modelLabel(b), undefined,
+      {numeric:true, sensitivity:"base"});
+  });
+  if(state.modelRec && models.indexOf(state.modelRec) < 0) state.modelRec = null;
+  if(!state.modelRec && statics.length === 0 && models.length)
+    state.modelRec = models[0];
+
+  var picker = $("modelPicker");
+  var html = "";
+  if(statics.length)
+    html += '<option value="-1">Level (static geometry)</option>';
+  models.forEach(function(rec, i){
+    html += '<option value="' + i + '">' + esc(modelLabel(rec)) + "</option>";
+  });
+  picker.innerHTML = html || '<option value="-1">No geometry in this level</option>';
+  picker.value = state.modelRec ? String(models.indexOf(state.modelRec)) : "-1";
+
+  if(!statics.length && !models.length){
+    destroy3d();
+    setupAnimations(null);
+    $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — no 3D geometry records loaded.";
+    content.innerHTML = '<div class="no-results">This level has no STATIC_3D_OBJECT_INST or EF_3DOBJ_RES records — load its .ghr file to render it in 3D.</div>';
+    return;
+  }
+
+  var rec = state.modelRec || statics[0];
+  var geom;
+  try{
+    if(!rec._geom) rec._geom = decodeGeometryRecord(rec.classId, rec.payload);
+    geom = rec._geom;
+  }catch(err){
+    destroy3d();
+    setupAnimations(null);
+    $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — geometry decode failed.";
+    content.innerHTML = '<div class="no-results">Could not decode this geometry: ' +
+      esc(err.message) + "</div>";
+    return;
+  }
+
+  if(!view3d || !document.contains(view3d.canvas)){
+    destroy3d();
+    content.innerHTML =
+      '<div class="view3d-wrap" id="view3dWrap">' +
+      '<canvas id="glCanvas" tabindex="0" aria-label="3D view. Drag to orbit, scroll to zoom, right-drag or shift-drag to pan, W A S D to fly, Q and E for down and up, F to frame all."></canvas>' +
+      '<button type="button" class="view3d-help-btn" id="controlsHelpBtn" aria-expanded="false" aria-controls="controlsHelp">? Controls</button>' +
+      '<div class="view3d-help" id="controlsHelp" hidden>' +
+        "<h3>VIEWING CONTROLS</h3><dl>" +
+        "<dt>Drag</dt><dd>Orbit (with a little inertia)</dd>" +
+        "<dt>Right/mid/Shift-drag</dt><dd>Pan</dd>" +
+        "<dt>Scroll / pinch</dt><dd>Zoom toward the cursor; two-finger drag pans</dd>" +
+        "<dt><kbd>W</kbd><kbd>S</kbd> or <kbd>↑</kbd><kbd>↓</kbd></dt><dd>Fly forward / back, toward what you're looking at</dd>" +
+        "<dt><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd></dt><dd>Strafe left / right</dd>" +
+        "<dt><kbd>Q</kbd> / <kbd>E</kbd></dt><dd>Fly down / up</dd>" +
+        "<dt><kbd>Shift</kbd> / <kbd>Alt</kbd></dt><dd>Hold while flying: fast (×3) / slow &amp; precise</dd>" +
+        "<dt>Double-click</dt><dd>Focus the clicked point (empty space frames all)</dd>" +
+        "<dt><kbd>F</kbd> or <kbd>R</kbd></dt><dd>Frame all / reset view</dd>" +
+        "<dt><kbd>Space</kbd></dt><dd>Play / pause the selected animation</dd>" +
+        "<dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Textures / Level records / 3D tabs</dd>" +
+        "</dl></div>" +
+      '<div class="view3d-focus-hint" aria-hidden="true">Click view to focus — WASD to fly</div>' +
+      "</div>" +
+      '<p class="view3d-note" id="view3dNote"></p>';
+    if(!init3d($("glCanvas"))){
+      setupAnimations(null);
+      $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — WebGL unavailable.";
+      $("view3dNote").textContent =
+        "This browser could not create a WebGL context, so the 3D view cannot render.";
+      $("controlsHelpBtn").hidden = true;
+      return;
+    }
+    attachControlsHelp();
+  }
+  view3d.models = models;
+  buildScene3d(level, geom.meshes, !!state.modelRec);
+  frame3d(view3d.scene.robustBox);   /* bind-pose bounds */
+  setupAnimations(level);
+
+  var s = view3d.scene.stats;
+  var what = state.modelRec
+    ? "model <b>" + esc(modelLabel(state.modelRec)) + "</b>" +
+      (geom.lodCount > 1 ? " (LOD 0 of " + geom.lodCount + ")" : "") +
+      " · " + fmtNum(state.animList.length) + " animation" +
+      (state.animList.length === 1 ? "" : "s")
+    : "static level geometry";
+  $("scopeLine").innerHTML =
+    "<b>" + esc(level.name) + "</b> — " + what + " · " +
+    fmtNum(s.meshes) + " meshes · " + fmtNum(s.verts) + " vertices · " +
+    fmtNum(s.tris) + " triangles · textures " + fmtNum(s.bound) +
+    " bound / " + fmtNum(s.missing) + " missing";
+  var notes = ["Drag to orbit · scroll to zoom to cursor · right/middle/shift-drag to pan · " +
+    "WASD/QE or arrows to fly (Shift fast, Alt slow) · double-click to focus a point · " +
+    "F frames all · Space plays/pauses animation. Full list under ? Controls."];
+  if(s.missingNames.length)
+    notes.push('<span class="warn">Missing texture' +
+      (s.missingNames.length === 1 ? "" : "s") + " (shown as magenta checker): " +
+      esc(s.missingNames.join(", ")) + "</span>");
+  if(s.formB)
+    notes.push(fmtNum(s.formB) + " skinned mesh" + (s.formB === 1 ? "" : "es") +
+      " use the undecoded form-B layout and have no triangles yet — skipped.");
+  if(s.skipped)
+    notes.push(fmtNum(s.skipped) + " mesh" + (s.skipped === 1 ? "" : "es") +
+      " with no triangles skipped.");
+  if(state.animUnmatched)
+    notes.push(fmtNum(state.animUnmatched) + " animation" +
+      (state.animUnmatched === 1 ? "" : "s") +
+      " in this level belong to models that aren't in this level — not listed.");
+  $("view3dNote").innerHTML = notes.join(" ");
+  draw3d();
+}
+
+/* ---------- scene building: batch meshes by texture ---------- */
+
+/* Smooth per-vertex normals from triangles, area-weighted (each face
+   contributes its unnormalized cross product). Static level geometry
+   usually stores no normals, so these are what lighting shades with.
+   Vertices no triangle touches (or only degenerate ones) get +Y so the
+   shader never normalizes a zero vector. Writes into out at offset. */
+function computeMeshNormals(pos, triangles, out, offset){
+  var i, a, b, c;
+  for(i=0;i<triangles.length;i+=3){
+    a = triangles[i]*3; b = triangles[i+1]*3; c = triangles[i+2]*3;
+    var e1x = pos[b]-pos[a],   e1y = pos[b+1]-pos[a+1], e1z = pos[b+2]-pos[a+2];
+    var e2x = pos[c]-pos[a],   e2y = pos[c+1]-pos[a+1], e2z = pos[c+2]-pos[a+2];
+    var nx = e1y*e2z - e1z*e2y;
+    var ny = e1z*e2x - e1x*e2z;
+    var nz = e1x*e2y - e1y*e2x;
+    out[offset+a]   += nx; out[offset+a+1] += ny; out[offset+a+2] += nz;
+    out[offset+b]   += nx; out[offset+b+1] += ny; out[offset+b+2] += nz;
+    out[offset+c]   += nx; out[offset+c+1] += ny; out[offset+c+2] += nz;
+  }
+  for(i=0;i<pos.length;i+=3){
+    var x = out[offset+i], y = out[offset+i+1], z = out[offset+i+2];
+    var len = Math.sqrt(x*x + y*y + z*z);
+    if(len > 1e-12){
+      out[offset+i] = x/len; out[offset+i+1] = y/len; out[offset+i+2] = z/len;
+    } else {
+      out[offset+i] = 0; out[offset+i+1] = 1; out[offset+i+2] = 0;
+    }
+  }
+}
+
+function buildScene3d(level, meshes, animatable){
+  var gl = view3d.gl;
+  disposeGroups3d();
+
+  var levelTex = new Map(), globalTex = new Map();
+  level.textures.forEach(function(t){
+    var k = t.name.toLowerCase();
+    if(!levelTex.has(k)) levelTex.set(k, t);
+  });
+  state.levels.forEach(function(lv){
+    lv.textures.forEach(function(t){
+      var k = t.name.toLowerCase();
+      if(!globalTex.has(k)) globalTex.set(k, t);
+    });
+  });
+
+  var groups = new Map(), stats = {
+    meshes:0, verts:0, tris:0, bound:0, missing:0,
+    missingNames:[], formB:0, skipped:0
+  };
+  var boundNames = new Set(), missingNames = new Set();
+  meshes.forEach(function(m){
+    if(m.triangles.length === 0){
+      if(m.formB) stats.formB++; else stats.skipped++;
+      return;
+    }
+    var key, texObj = null, missing = false;
+    if(m.texture){
+      key = "t:" + m.texture.toLowerCase();
+      texObj = levelTex.get(m.texture.toLowerCase()) ||
+               globalTex.get(m.texture.toLowerCase()) || null;
+      if(texObj) boundNames.add(m.texture.toLowerCase());
+      else { missing = true; missingNames.add(m.texture); }
+    } else key = "none";
+    if(!groups.has(key)) groups.set(key, {
+      key:key, texObj:texObj, missing:missing, textured:!!m.texture,
+      meshes:[], vertCount:0, triCount:0,
+      bboxMin:[Infinity,Infinity,Infinity],
+      bboxMax:[-Infinity,-Infinity,-Infinity]
+    });
+    var g = groups.get(key);
+    g.meshes.push(m);
+    g.vertCount += m.vertexCount;
+    g.triCount += m.triangles.length / 3;
+    stats.meshes++; stats.verts += m.vertexCount;
+    stats.tris += m.triangles.length / 3;
+  });
+  stats.bound = boundNames.size;
+  stats.missing = missingNames.size;
+  stats.missingNames = Array.from(missingNames).sort();
+
+  var bbox = {min:[Infinity,Infinity,Infinity], max:[-Infinity,-Infinity,-Infinity]};
+  var samples = [];
+  var sampleStride = Math.max(1, Math.floor(stats.verts / 20000)), seen = 0;
+
+  var groupList = [];
+  groups.forEach(function(g){
+    var pos = new Float32Array(g.vertCount*3);
+    var nrm = new Float32Array(g.vertCount*3);
+    var uv = new Float32Array(g.vertCount*2);
+    var col = new Uint8Array(g.vertCount*4);
+    var mat = new Uint8Array(g.vertCount*4);
+    var idx = new Uint32Array(g.triCount*3);
+    var vo = 0, io = 0, segments = animatable ? [] : null;
+    g.meshes.forEach(function(m){
+      if(segments) segments.push({mesh:m, offset:vo});
+      pos.set(m.pos, vo*3);
+      if(m.normal){
+        nrm.set(m.normal, vo*3);
+        /* A stored zero normal would break shading; patch those few
+           vertices from the computed normals. */
+        var hasZero = false, j;
+        for(j=0;j<m.vertexCount;j++){
+          var nx = m.normal[j*3], ny = m.normal[j*3+1], nz = m.normal[j*3+2];
+          if(nx*nx + ny*ny + nz*nz < 1e-12){ hasZero = true; break; }
+        }
+        if(hasZero){
+          var computed = new Float32Array(m.vertexCount*3);
+          computeMeshNormals(m.pos, m.triangles, computed, 0);
+          for(j=0;j<m.vertexCount;j++){
+            var sx = m.normal[j*3], sy = m.normal[j*3+1], sz = m.normal[j*3+2];
+            if(sx*sx + sy*sy + sz*sz < 1e-12){
+              nrm[(vo+j)*3] = computed[j*3];
+              nrm[(vo+j)*3+1] = computed[j*3+1];
+              nrm[(vo+j)*3+2] = computed[j*3+2];
+            }
+          }
+        }
+      } else {
+        computeMeshNormals(m.pos, m.triangles, nrm, vo*3);
+      }
+      if(m.uv) uv.set(m.uv, vo*2);
+      var i;
+      if(m.color) col.set(m.color, vo*4);
+      else for(i=0;i<m.vertexCount;i++){
+        col[(vo+i)*4] = col[(vo+i)*4+1] = col[(vo+i)*4+2] = col[(vo+i)*4+3] = 255;
+      }
+      for(i=0;i<m.vertexCount;i++){
+        mat[(vo+i)*4] = m.materialColor[0];
+        mat[(vo+i)*4+1] = m.materialColor[1];
+        mat[(vo+i)*4+2] = m.materialColor[2];
+        mat[(vo+i)*4+3] = m.materialColor[3];
+      }
+      for(i=0;i<m.triangles.length;i++) idx[io++] = m.triangles[i] + vo;
+      for(i=0;i<m.vertexCount;i++){
+        var x = m.pos[i*3], y = m.pos[i*3+1], z = m.pos[i*3+2];
+        if(x < bbox.min[0]) bbox.min[0] = x;
+        if(y < bbox.min[1]) bbox.min[1] = y;
+        if(z < bbox.min[2]) bbox.min[2] = z;
+        if(x > bbox.max[0]) bbox.max[0] = x;
+        if(y > bbox.max[1]) bbox.max[1] = y;
+        if(z > bbox.max[2]) bbox.max[2] = z;
+        if(x < g.bboxMin[0]) g.bboxMin[0] = x;
+        if(y < g.bboxMin[1]) g.bboxMin[1] = y;
+        if(z < g.bboxMin[2]) g.bboxMin[2] = z;
+        if(x > g.bboxMax[0]) g.bboxMax[0] = x;
+        if(y > g.bboxMax[1]) g.bboxMax[1] = y;
+        if(z > g.bboxMax[2]) g.bboxMax[2] = z;
+        if(seen++ % sampleStride === 0) samples.push(x, y, z);
+      }
+      vo += m.vertexCount;
+    });
+    /* Model scenes keep bind-pose copies + per-mesh segments so
+       animation posing can rewrite pos/normal in place. posData is
+       kept for every group so double-click picking can raycast the
+       exact triangles on screen. */
+    g.segments = segments;
+    g.posData = pos;
+    if(animatable){
+      g.nrmData = nrm;
+      g.bindPos = pos.slice(); g.bindNrm = nrm.slice();
+    }
+    g.posBuf = makeBuffer3d(gl.ARRAY_BUFFER, pos,
+      animatable ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+    g.nrmBuf = makeBuffer3d(gl.ARRAY_BUFFER, nrm,
+      animatable ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+    g.uvBuf = makeBuffer3d(gl.ARRAY_BUFFER, uv);
+    g.colBuf = makeBuffer3d(gl.ARRAY_BUFFER, col);
+    g.matBuf = makeBuffer3d(gl.ARRAY_BUFFER, mat);
+    g.idxBuf = makeBuffer3d(gl.ELEMENT_ARRAY_BUFFER, idx);
+    g.indexCount = idx.length;
+    g.indices = idx;              /* kept for lazy wireframe lines */
+    g.lineBuf = null; g.lineCount = 0;
+    g.meshes = null;
+    groupList.push(g);
+  });
+
+  if(!isFinite(bbox.min[0])){ bbox.min = [-1,-1,-1]; bbox.max = [1,1,1]; }
+  view3d.scene = {
+    groups: groupList, stats: stats, bbox: bbox,
+    robustBox: robustBox3d(samples, bbox),
+    animatable: !!animatable
+  };
+}
+
+/* Percentile box so skyboxes / stacked menu scenes don't shrink the
+   interesting geometry to a dot on first frame. Frame-all uses bbox. */
+function robustBox3d(samples, bbox){
+  var n = samples.length / 3;
+  if(n < 50) return bbox;
+  var axes = [[], [], []];
+  for(var i=0;i<n;i++) for(var a=0;a<3;a++) axes[a].push(samples[i*3+a]);
+  var box = {min:[], max:[]};
+  for(var a=0;a<3;a++){
+    axes[a].sort(function(x,y){ return x-y; });
+    box.min[a] = axes[a][Math.floor(n*0.01)];
+    box.max[a] = axes[a][Math.min(n-1, Math.floor(n*0.99))];
+    if(box.max[a] - box.min[a] < 0.01){
+      box.min[a] = bbox.min[a]; box.max[a] = bbox.max[a];
+    }
+  }
+  return box;
+}
+
+function makeBuffer3d(target, data, usage){
+  var gl = view3d.gl, buf = gl.createBuffer();
+  gl.bindBuffer(target, buf);
+  gl.bufferData(target, data, usage || gl.STATIC_DRAW);
+  return buf;
+}
+function disposeGroups3d(){
+  if(!view3d || !view3d.scene) return;
+  var gl = view3d.gl;
+  view3d.scene.groups.forEach(function(g){
+    [g.posBuf, g.nrmBuf, g.uvBuf, g.colBuf, g.matBuf, g.idxBuf, g.lineBuf]
+      .forEach(function(b){ if(b) gl.deleteBuffer(b); });
+  });
+  view3d.scene = null;
+}
+
+/* ---------- WebGL setup ---------- */
+
+function init3d(canvas){
+  var gl = canvas.getContext("webgl2", {antialias:true}) ||
+           canvas.getContext("webgl", {antialias:true});
+  if(!gl) return false;
+  var isGL2 = typeof WebGL2RenderingContext !== "undefined" &&
+              gl instanceof WebGL2RenderingContext;
+  if(!isGL2 && !gl.getExtension("OES_element_index_uint")) return false;
+
+  var vs =
+    "attribute vec3 aPos; attribute vec3 aNormal; attribute vec2 aUV;" +
+    "attribute vec4 aColor; attribute vec4 aMat;" +
+    "uniform mat4 uMVP; uniform mat4 uMV;" +
+    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat; varying vec3 vNormal;" +
+    "void main(){ vUV=aUV; vColor=aColor; vMat=aMat;" +
+    " vNormal=mat3(uMV)*aNormal;" +
+    " gl_Position=uMVP*vec4(aPos,1.0); }";
+  /* Lighting: ambient + one directional, light fixed in view space so
+     orbiting reveals form. Rendering is double-sided and triangle
+     winding vs. the original culling is unverified, so the normal is
+     flipped toward the viewer on backfaces (gl_FrontFacing) — neither
+     side shades black. Wireframe skips lighting so lines stay readable.
+     Lighting off (uLighting=0) is exactly the flat unlit look. */
+  var fs =
+    "precision mediump float;" +
+    "uniform sampler2D uTex; uniform float uUseTex; uniform float uUseVC;" +
+    "uniform float uWire; uniform float uLighting;" +
+    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat; varying vec3 vNormal;" +
+    "void main(){" +
+    " vec4 tex=texture2D(uTex,vUV);" +
+    " if(uWire<0.5 && uUseTex>0.5 && tex.a<0.1) discard;" +
+    " vec4 col=mix(vec4(1.0),tex,uUseTex*(1.0-uWire));" +
+    " col.rgb*=mix(vec3(1.0),vColor.rgb,uUseVC);" +
+    " col.rgb*=vMat.rgb;" +
+    " if(uLighting>0.5 && uWire<0.5){" +
+    "  vec3 N=normalize(vNormal);" +
+    "  if(!gl_FrontFacing) N=-N;" +
+    "  vec3 L=normalize(vec3(0.5,0.8,0.6));" +
+    "  col.rgb*=0.55+0.65*max(dot(N,L),0.0);" +
+    " }" +
+    " col.a=(uWire>0.5)?1.0:col.a*vMat.a;" +
+    " gl_FragColor=col; }";
+  function shader(type, src){
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+      console.warn("Planetarium 3D shader:", gl.getShaderInfoLog(s));
+    return s;
+  }
+  var prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog, gl.LINK_STATUS)){
+    console.warn("Planetarium 3D link:", gl.getProgramInfoLog(prog));
+    return false;
+  }
+
+  view3d = {
+    canvas: canvas, gl: gl, isGL2: isGL2, prog: prog, scene: null,
+    models: [], texCache: new Map(),
+    camera: {yaw:0.6, pitch:0.38, dist:50, target:[0,0,0], radius:10},
+    /* Fly/orbit/zoom motion state, advanced by the camera loop:
+       held key codes, smoothed fly velocity, orbit inertia, and the
+       damped zoom goal (+ the cursor NDC it zooms toward). */
+    motion: {
+      keys: new Set(), vel: [0,0,0],
+      shift: false, slow: false,
+      yawVel: 0, pitchVel: 0, dragging: false,
+      goalDist: 50, zoomNdc: null, zoomAnchor: null
+    },
+    loc: {
+      aPos: gl.getAttribLocation(prog, "aPos"),
+      aNormal: gl.getAttribLocation(prog, "aNormal"),
+      aUV: gl.getAttribLocation(prog, "aUV"),
+      aColor: gl.getAttribLocation(prog, "aColor"),
+      aMat: gl.getAttribLocation(prog, "aMat"),
+      uMVP: gl.getUniformLocation(prog, "uMVP"),
+      uMV: gl.getUniformLocation(prog, "uMV"),
+      uTex: gl.getUniformLocation(prog, "uTex"),
+      uUseTex: gl.getUniformLocation(prog, "uUseTex"),
+      uUseVC: gl.getUniformLocation(prog, "uUseVC"),
+      uWire: gl.getUniformLocation(prog, "uWire"),
+      uLighting: gl.getUniformLocation(prog, "uLighting")
+    }
+  };
+  view3d.whiteTex = solidTexture3d([255,255,255,255]);
+  view3d.checkerTex = checkerTexture3d();
+  attachCamera3d(canvas);
+  if(window.ResizeObserver){
+    view3d.resizeObs = new ResizeObserver(function(){ draw3d(); });
+    view3d.resizeObs.observe(canvas.parentNode);
+  }
+  return true;
+}
+
+function solidTexture3d(rgba){
+  var gl = view3d.gl, tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA,
+    gl.UNSIGNED_BYTE, new Uint8Array(rgba));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return tex;
+}
+function checkerTexture3d(){
+  var c = document.createElement("canvas");
+  c.width = c.height = 64;
+  var ctx = c.getContext("2d");
+  ctx.fillStyle = "#ff00ff"; ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = "#101010";
+  ctx.fillRect(0, 0, 32, 32); ctx.fillRect(32, 32, 32, 32);
+  var gl = view3d.gl, tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  return tex;
+}
+
+function glTexture3d(texObj){
+  if(view3d.texCache.has(texObj)) return view3d.texCache.get(texObj);
+  var gl = view3d.gl, tex = gl.createTexture(), ok = true;
+  try{
+    var canvas = textureCanvas(texObj);   /* raw stored orientation */
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    var pot = (texObj.width & (texObj.width-1)) === 0 &&
+              (texObj.height & (texObj.height-1)) === 0;
+    var wrap = (view3d.isGL2 || pot) ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if(view3d.isGL2 || pot){
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    } else {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    }
+  }catch(err){
+    console.warn("Planetarium 3D: texture upload failed", texObj.name, err);
+    ok = false;
+  }
+  var result = ok ? tex : view3d.checkerTex;
+  view3d.texCache.set(texObj, result);
+  return result;
+}
+
+/* ---------- camera ----------
+   Orbit camera (yaw/pitch/dist around target) plus a fly layer:
+   WASD/arrows/QE translate target and eye together, drag orbit has
+   inertia, wheel zoom is damped and zooms toward the cursor, and
+   double-click re-targets on the clicked surface point. All motion
+   is dt-based with velocity damping, advanced by one rAF loop that
+   only runs while something is actually moving. */
+
+function frame3d(box){
+  var cam = view3d.camera;
+  cam.target = [
+    (box.min[0]+box.max[0])/2,
+    (box.min[1]+box.max[1])/2,
+    (box.min[2]+box.max[2])/2
+  ];
+  var dx = box.max[0]-box.min[0], dy = box.max[1]-box.min[1],
+      dz = box.max[2]-box.min[2];
+  cam.radius = Math.max(0.5, Math.sqrt(dx*dx+dy*dy+dz*dz)/2);
+  var aspect = Math.max(0.2, view3d.canvas.clientWidth /
+                             Math.max(1, view3d.canvas.clientHeight));
+  var vfov = 55 * Math.PI/180;
+  var hfov = 2 * Math.atan(Math.tan(vfov/2) * aspect);
+  var fit = Math.min(vfov, hfov);
+  cam.dist = cam.radius / Math.sin(fit/2) * 1.02;
+  cam.yaw = 0.6; cam.pitch = 0.38;
+  if(view3d.motion){
+    view3d.motion.goalDist = cam.dist;
+    view3d.motion.zoomNdc = null; view3d.motion.zoomAnchor = null;
+    view3d.motion.vel = [0,0,0];
+    view3d.motion.yawVel = 0; view3d.motion.pitchVel = 0;
+  }
+}
+function frameAll3d(){
+  if(view3d && view3d.scene){ frame3d(view3d.scene.bbox); draw3d(); }
+}
+function clampDist3d(d){
+  var r = view3d.camera.radius;
+  return Math.max(r*0.002, Math.min(r*30, d));
+}
+/* Orthonormal view basis. offset points from target to eye, so the
+   view forward is its negation; right/up match lookAt3d's axes. */
+function cameraBasis3d(){
+  var cam = view3d.camera;
+  var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  var sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
+  var offset = [cp*sy, sp, cp*cy];
+  return {
+    offset: offset,
+    forward: [-offset[0], -offset[1], -offset[2]],
+    right: [cy, 0, -sy],
+    up: [-sy*sp, cp, -cy*sp]
+  };
+}
+function cameraEye3d(){
+  var cam = view3d.camera, b = cameraBasis3d();
+  return [
+    cam.target[0] + cam.dist * b.offset[0],
+    cam.target[1] + cam.dist * b.offset[1],
+    cam.target[2] + cam.dist * b.offset[2]
+  ];
+}
+function pan3d(dx, dy){
+  var cam = view3d.camera, b = cameraBasis3d();
+  /* Exact cursor tracking: the visible height at the target plane
+     is 2*dist*tan(fov/2), spread over the canvas height in px. */
+  var scale = 2 * cam.dist * Math.tan(55*Math.PI/360) /
+              Math.max(1, view3d.canvas.clientHeight);
+  for(var i=0;i<3;i++)
+    cam.target[i] += (-dx*b.right[i] + dy*b.up[i]) * scale;
+}
+
+/* ---------- fly / inertia / zoom motion loop ---------- */
+
+var MOVE_KEYS_3D = {
+  KeyW:"forward", ArrowUp:"forward",
+  KeyS:"back", ArrowDown:"back",
+  KeyA:"left", ArrowLeft:"left",
+  KeyD:"right", ArrowRight:"right",
+  KeyQ:"down", KeyE:"up"
+};
+var camRafId = null, camLastTs = 0;
+
+function startCameraLoop(){
+  if(camRafId !== null || !view3d) return;
+  camLastTs = 0;
+  camRafId = requestAnimationFrame(cameraTick);
+}
+function stopCameraLoop(){
+  if(camRafId !== null) cancelAnimationFrame(camRafId);
+  camRafId = null;
+  camLastTs = 0;
+}
+function cameraTick(ts){
+  camRafId = null;
+  if(state.tab !== "3d" || !view3d || !view3d.scene) return;
+  var dt = camLastTs ? Math.min(0.05, Math.max(0, (ts - camLastTs)/1000))
+                     : 1/60;
+  camLastTs = ts;
+  var active = updateCameraMotion(dt);
+  draw3d();
+  if(active) camRafId = requestAnimationFrame(cameraTick);
+  else camLastTs = 0;
+}
+
+function desiredFlyVelocity3d(){
+  var cam = view3d.camera, mo = view3d.motion;
+  if(!mo.keys.size) return [0,0,0];
+  var has = {forward:false, back:false, left:false, right:false,
+             down:false, up:false};
+  mo.keys.forEach(function(code){ has[MOVE_KEYS_3D[code]] = true; });
+  var b = cameraBasis3d(), dir = [0,0,0], i;
+  var f = (has.forward ? 1 : 0) - (has.back ? 1 : 0);
+  var r = (has.right ? 1 : 0) - (has.left ? 1 : 0);
+  var u = (has.up ? 1 : 0) - (has.down ? 1 : 0);
+  for(i=0;i<3;i++) dir[i] = b.forward[i]*f + b.right[i]*r;
+  dir[1] += u;   /* Q/E are world down/up, whatever the pitch */
+  var len = Math.hypot(dir[0], dir[1], dir[2]);
+  if(len < 1e-9) return [0,0,0];
+  /* Speed scales with how much of the scene is on screen: brisk
+     when framed on a whole level, gentle close up on a model.
+     Shift = fast, Alt (or Ctrl, when the browser lets it through)
+     = slow/precise. */
+  var speed = (0.55 * cam.dist + 0.15 * cam.radius) *
+              (mo.shift ? 3 : 1) * (mo.slow ? 0.25 : 1);
+  return [dir[0]/len*speed, dir[1]/len*speed, dir[2]/len*speed];
+}
+
+/* World point under a cursor NDC on the target plane — the anchor
+   a zoom gesture keeps pinned under the cursor. Captured once per
+   gesture: recomputing it mid-zoom (the plane moves with the
+   target) would make the view drift past the cursor. */
+function zoomAnchor3d(ndc){
+  var cam = view3d.camera, b = cameraBasis3d();
+  var aspect = Math.max(0.2, view3d.canvas.clientWidth /
+                             Math.max(1, view3d.canvas.clientHeight));
+  var tanV = Math.tan(55*Math.PI/360), tanH = tanV * aspect;
+  return [0,1,2].map(function(i){
+    return cam.target[i] +
+      b.right[i] * ndc[0] * tanH * cam.dist +
+      b.up[i] * ndc[1] * tanV * cam.dist;
+  });
+}
+
+/* Set dist, shifting the target so the zoom anchor stays under the
+   cursor: with target' = anchor + (target − anchor)·(dist'/dist),
+   anchor − eye' is a scalar multiple of anchor − eye, so the anchor
+   projects to the same pixel before and after. */
+function applyZoomDist3d(newDist){
+  var cam = view3d.camera, mo = view3d.motion;
+  newDist = clampDist3d(newDist);
+  var oldDist = cam.dist;
+  if(mo.zoomAnchor && oldDist > 0 && newDist !== oldDist){
+    var ratio = newDist / oldDist;
+    for(var i=0;i<3;i++)
+      cam.target[i] = mo.zoomAnchor[i] +
+        (cam.target[i] - mo.zoomAnchor[i]) * ratio;
+  }
+  cam.dist = newDist;
+}
+
+/* Advance fly velocity, orbit inertia, and damped zoom by dt
+   seconds. Returns true while anything is still moving. */
+function updateCameraMotion(dt){
+  if(!view3d || !view3d.scene) return false;
+  var cam = view3d.camera, mo = view3d.motion;
+  var reduced = prefersReducedMotion();
+  var active = false, i;
+
+  var desired = desiredFlyVelocity3d();
+  if(reduced){
+    mo.vel = desired;
+  } else {
+    var lambda = mo.keys.size ? 9 : 6;   /* snappy start, soft stop */
+    var blend = 1 - Math.exp(-lambda * dt);
+    for(i=0;i<3;i++) mo.vel[i] += (desired[i] - mo.vel[i]) * blend;
+  }
+  var velMag = Math.hypot(mo.vel[0], mo.vel[1], mo.vel[2]);
+  if(!mo.keys.size && velMag < cam.radius * 0.001){
+    mo.vel = [0,0,0]; velMag = 0;
+  }
+  if(velMag > 0){
+    for(i=0;i<3;i++) cam.target[i] += mo.vel[i] * dt;
+    active = true;
+  }
+  if(mo.keys.size) active = true;
+
+  if(!mo.dragging && (mo.yawVel || mo.pitchVel)){
+    if(reduced){
+      mo.yawVel = 0; mo.pitchVel = 0;
+    } else {
+      cam.yaw += mo.yawVel * dt;
+      cam.pitch += mo.pitchVel * dt;
+      if(cam.pitch > 1.52){ cam.pitch = 1.52; mo.pitchVel = 0; }
+      if(cam.pitch < -1.52){ cam.pitch = -1.52; mo.pitchVel = 0; }
+      var decay = Math.exp(-4.5 * dt);   /* slight glide, not a spin */
+      mo.yawVel *= decay; mo.pitchVel *= decay;
+      if(Math.abs(mo.yawVel) < 0.01) mo.yawVel = 0;
+      if(Math.abs(mo.pitchVel) < 0.01) mo.pitchVel = 0;
+      if(mo.yawVel || mo.pitchVel) active = true;
+    }
+  }
+
+  var goal = clampDist3d(mo.goalDist || cam.dist);
+  mo.goalDist = goal;
+  var logDiff = Math.log(goal / cam.dist);
+  if(Math.abs(logDiff) > 0.0005){
+    if(reduced){
+      applyZoomDist3d(goal);
+      mo.zoomAnchor = null; mo.zoomNdc = null;
+    } else {
+      applyZoomDist3d(Math.exp(Math.log(cam.dist) +
+        logDiff * (1 - Math.exp(-12 * dt))));
+      if(Math.abs(Math.log(goal / cam.dist)) <= 0.0005){
+        applyZoomDist3d(goal);
+        mo.zoomAnchor = null; mo.zoomNdc = null;
+      } else active = true;
+    }
+  } else if(cam.dist !== goal){
+    applyZoomDist3d(goal);
+    mo.zoomAnchor = null; mo.zoomNdc = null;
+  }
+  return active;
+}
+
+/* ---------- picking (double-click focus) ---------- */
+
+function rayHitsBox3d(eye, dir, min, max, tMax){
+  var t0 = 0, t1 = tMax, i;
+  for(i=0;i<3;i++){
+    if(Math.abs(dir[i]) < 1e-12){
+      if(eye[i] < min[i] || eye[i] > max[i]) return false;
+    } else {
+      var inv = 1 / dir[i];
+      var ta = (min[i] - eye[i]) * inv, tb = (max[i] - eye[i]) * inv;
+      if(ta > tb){ var tmp = ta; ta = tb; tb = tmp; }
+      if(ta > t0) t0 = ta;
+      if(tb < t1) t1 = tb;
+      if(t0 > t1) return false;
+    }
+  }
+  return true;
+}
+
+/* Nearest triangle hit under the cursor, or null. CPU raycast over
+   the exact buffers being drawn (posed positions for models);
+   per-group bounds skip most of a level. One-off per double-click,
+   so even a few hundred thousand triangles is a brief hitch at
+   worst. Double-sided, matching the renderer. */
+function pick3d(clientX, clientY){
+  if(!view3d || !view3d.scene) return null;
+  var rect = view3d.canvas.getBoundingClientRect();
+  if(!rect.width || !rect.height) return null;
+  var ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+  var ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+  var b = cameraBasis3d(), eye = cameraEye3d();
+  var tanV = Math.tan(55*Math.PI/360);
+  var tanH = tanV * (rect.width / rect.height);
+  var dir = norm3d([
+    b.forward[0] + b.right[0]*ndcX*tanH + b.up[0]*ndcY*tanV,
+    b.forward[1] + b.right[1]*ndcX*tanH + b.up[1]*ndcY*tanV,
+    b.forward[2] + b.right[2]*ndcX*tanH + b.up[2]*ndcY*tanV
+  ]);
+  var bestT = Infinity;
+  view3d.scene.groups.forEach(function(g){
+    if(!g.posData || !g.indices) return;
+    /* Animated poses can leave the bind-pose group bounds, and
+       models are small — only cull static level groups. */
+    if(!view3d.scene.animatable && isFinite(g.bboxMin[0]) &&
+       !rayHitsBox3d(eye, dir, g.bboxMin, g.bboxMax, bestT)) return;
+    var pos = g.posData, idx = g.indices;
+    for(var t=0;t<idx.length;t+=3){
+      var a = idx[t]*3, bb = idx[t+1]*3, c = idx[t+2]*3;
+      var e1x = pos[bb]-pos[a], e1y = pos[bb+1]-pos[a+1], e1z = pos[bb+2]-pos[a+2];
+      var e2x = pos[c]-pos[a], e2y = pos[c+1]-pos[a+1], e2z = pos[c+2]-pos[a+2];
+      var px = dir[1]*e2z - dir[2]*e2y;
+      var py = dir[2]*e2x - dir[0]*e2z;
+      var pz = dir[0]*e2y - dir[1]*e2x;
+      var det = e1x*px + e1y*py + e1z*pz;
+      if(Math.abs(det) < 1e-12) continue;
+      var inv = 1 / det;
+      var tx = eye[0]-pos[a], ty = eye[1]-pos[a+1], tz = eye[2]-pos[a+2];
+      var u = (tx*px + ty*py + tz*pz) * inv;
+      if(u < -1e-6 || u > 1.000001) continue;
+      var qx = ty*e1z - tz*e1y, qy = tz*e1x - tx*e1z, qz = tx*e1y - ty*e1x;
+      var v = (dir[0]*qx + dir[1]*qy + dir[2]*qz) * inv;
+      if(v < -1e-6 || u + v > 1.000001) continue;
+      var dist = (e2x*qx + e2y*qy + e2z*qz) * inv;
+      if(dist > 1e-6 && dist < bestT) bestT = dist;
+    }
+  });
+  if(!isFinite(bestT)) return null;
+  return [eye[0] + dir[0]*bestT, eye[1] + dir[1]*bestT,
+          eye[2] + dir[2]*bestT];
+}
+
+/* Re-target on a world point, keeping the eye where it is: the new
+   yaw/pitch/dist are derived from eye − point. */
+function focusPoint3d(point){
+  var cam = view3d.camera, mo = view3d.motion;
+  var eye = cameraEye3d();
+  var off = [eye[0]-point[0], eye[1]-point[1], eye[2]-point[2]];
+  var dist = Math.hypot(off[0], off[1], off[2]);
+  if(dist < 1e-9) return;
+  cam.target = point.slice();
+  cam.dist = clampDist3d(dist);
+  cam.pitch = Math.asin(Math.max(-1, Math.min(1, off[1] / dist)));
+  cam.yaw = Math.atan2(off[0], off[2]);
+  mo.goalDist = cam.dist; mo.zoomNdc = null; mo.zoomAnchor = null;
+  mo.vel = [0,0,0]; mo.yawVel = 0; mo.pitchVel = 0;
+  draw3d();
+}
+
+/* ---------- pointer / wheel / help ---------- */
+
+function attachControlsHelp(){
+  var btn = $("controlsHelpBtn"), panel = $("controlsHelp");
+  if(!btn || !panel) return;
+  btn.addEventListener("click", function(){
+    var open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+}
+
+function attachCamera3d(canvas){
+  var pointers = new Map(), lastPinch = 0, lastMoveTs = 0;
+  canvas.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+  canvas.addEventListener("focus", function(){
+    if(canvas.parentNode) canvas.parentNode.classList.add("focused");
+  });
+  canvas.addEventListener("blur", function(){
+    if(canvas.parentNode) canvas.parentNode.classList.remove("focused");
+  });
+  canvas.addEventListener("pointerdown", function(e){
+    try{ canvas.focus({preventScroll:true}); }
+    catch(err){ canvas.focus(); }
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, {x:e.clientX, y:e.clientY,
+      pan: e.button === 2 || e.button === 1 || e.shiftKey});
+    var mo = view3d.motion;
+    mo.dragging = true;
+    mo.yawVel = 0; mo.pitchVel = 0;
+    lastMoveTs = e.timeStamp || 0;
+  });
+  canvas.addEventListener("pointermove", function(e){
+    if(!pointers.has(e.pointerId)) return;
+    var prev = pointers.get(e.pointerId);
+    var dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    pointers.set(e.pointerId, {x:e.clientX, y:e.clientY, pan:prev.pan});
+    var cam = view3d.camera, mo = view3d.motion;
+    if(pointers.size === 2){
+      var pts = Array.from(pointers.values());
+      var d = Math.hypot(pts[0].x-pts[1].x, pts[0].y-pts[1].y);
+      if(lastPinch > 0 && d > 0){
+        cam.dist = clampDist3d(cam.dist * lastPinch / d);
+        mo.goalDist = cam.dist; mo.zoomNdc = null; mo.zoomAnchor = null;
+      }
+      lastPinch = d;
+      mo.yawVel = 0; mo.pitchVel = 0;
+      pan3d(dx/2, dy/2);   /* per-pointer halves sum to centroid move */
+    } else if(prev.pan || e.shiftKey){
+      mo.yawVel = 0; mo.pitchVel = 0;
+      pan3d(dx, dy);
+    } else {
+      var dYaw = -dx * 0.005, dPitch = dy * 0.005;
+      cam.yaw += dYaw;
+      cam.pitch = Math.max(-1.52, Math.min(1.52, cam.pitch + dPitch));
+      /* Track release velocity for orbit inertia (smoothed, capped). */
+      var dt = ((e.timeStamp || 0) - lastMoveTs) / 1000;
+      if(dt > 0.001 && dt < 0.1){
+        var cap = function(v){ return Math.max(-5, Math.min(5, v)); };
+        mo.yawVel = mo.yawVel*0.65 + cap(dYaw/dt)*0.35;
+        mo.pitchVel = mo.pitchVel*0.65 + cap(dPitch/dt)*0.35;
+      }
+    }
+    lastMoveTs = e.timeStamp || 0;
+    draw3d();
+  });
+  function endPointer(e){
+    var prev = pointers.get(e.pointerId);
+    pointers.delete(e.pointerId);
+    if(pointers.size < 2) lastPinch = 0;
+    if(pointers.size === 0 && view3d){
+      var mo = view3d.motion;
+      mo.dragging = false;
+      /* Held still before release (or panned): no fling. */
+      if((prev && prev.pan) || (e.timeStamp || 0) - lastMoveTs > 90 ||
+         prefersReducedMotion()){
+        mo.yawVel = 0; mo.pitchVel = 0;
+      } else {
+        mo.yawVel *= 0.55; mo.pitchVel *= 0.55;   /* tame the fling */
+      }
+      if(mo.yawVel || mo.pitchVel) startCameraLoop();
+    }
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("wheel", function(e){
+    e.preventDefault();
+    var mo = view3d.motion;
+    var delta = e.deltaY;
+    if(e.deltaMode === 1) delta *= 16;                    /* lines */
+    else if(e.deltaMode === 2) delta *= canvas.clientHeight; /* pages */
+    /* Trackpad pinch arrives as ctrl+wheel with small deltas. */
+    var factor = Math.exp(delta * (e.ctrlKey ? 0.005 : 0.0012));
+    var cam = view3d.camera;
+    var settled = Math.abs(Math.log(
+      (mo.goalDist || cam.dist) / cam.dist)) < 0.01;
+    mo.goalDist = clampDist3d((mo.goalDist || cam.dist) * factor);
+    var rect = canvas.getBoundingClientRect();
+    if(rect.width && rect.height){
+      var ndc = [
+        Math.max(-1, Math.min(1, ((e.clientX-rect.left)/rect.width)*2 - 1)),
+        Math.max(-1, Math.min(1, 1 - ((e.clientY-rect.top)/rect.height)*2))
+      ];
+      /* New anchor only for a fresh gesture or a moved cursor;
+         notches mid-zoom keep the original anchor pinned. */
+      if(settled || !mo.zoomAnchor || !mo.zoomNdc ||
+         Math.abs(ndc[0] - mo.zoomNdc[0]) > 0.02 ||
+         Math.abs(ndc[1] - mo.zoomNdc[1]) > 0.02)
+        mo.zoomAnchor = zoomAnchor3d(ndc);
+      mo.zoomNdc = ndc;
+    } else { mo.zoomNdc = null; mo.zoomAnchor = null; }
+    if(prefersReducedMotion()){
+      applyZoomDist3d(mo.goalDist);
+      mo.zoomAnchor = null; mo.zoomNdc = null;
+      draw3d();
+    } else startCameraLoop();
+  }, {passive:false});
+  canvas.addEventListener("dblclick", function(e){
+    e.preventDefault();
+    try{ canvas.focus({preventScroll:true}); }
+    catch(err){ canvas.focus(); }
+    var hit = pick3d(e.clientX, e.clientY);
+    if(hit) focusPoint3d(hit);
+    else frameAll3d();   /* double-clicked empty space */
+  });
+}
+
+/* ---------- keyboard ---------- */
+
+function isTypingTarget3d(e){
+  var t = e.target;
+  if(!t) return false;
+  var tag = (t.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+         !!t.isContentEditable;
+}
+function eventCode3d(e){
+  if(e.code) return e.code;
+  var k = e.key || "";
+  if(k === " " || k === "Spacebar") return "Space";
+  if(k.indexOf("Arrow") === 0 || k === "Escape") return k;
+  if(/^[a-zA-Z]$/.test(k)) return "Key" + k.toUpperCase();
+  if(/^[0-9]$/.test(k)) return "Digit" + k;
+  return k;
+}
+
+document.addEventListener("keydown", function(e){
+  if(isTypingTarget3d(e)) return;   /* search box, pickers, scrubber… */
+  var code = eventCode3d(e);
+  /* 1/2/3 switch tabs from anywhere (once a game is loaded). */
+  if((code === "Digit1" || code === "Digit2" || code === "Digit3") &&
+     !e.ctrlKey && !e.altKey && !e.metaKey && !$("layout").hidden){
+    if(e.repeat) return;
+    e.preventDefault();
+    switchTab(code === "Digit1" ? "textures"
+            : code === "Digit2" ? "records" : "3d");
+    return;
+  }
+  if(state.tab !== "3d" || !view3d || !view3d.scene) return;
+  var mo = view3d.motion;
+  mo.shift = !!e.shiftKey;
+  mo.slow = !!(e.altKey || e.ctrlKey);
+  if(code === "AltLeft" || code === "AltRight"){
+    e.preventDefault();   /* slow modifier; keep browser menus out */
+    return;
+  }
+  if(MOVE_KEYS_3D[code]){
+    if(e.metaKey) return;
+    e.preventDefault();   /* arrows must not scroll the page */
+    mo.keys.add(code);
+    startCameraLoop();
+    return;
+  }
+  /* Never hijack browser shortcuts (Ctrl+F, Alt+…, Cmd+…). Shift
+     alone is fine — it's how capitals arrive. */
+  if(e.ctrlKey || e.altKey || e.metaKey) return;
+  if(code === "KeyF" || code === "KeyR"){
+    if(e.repeat) return;
+    e.preventDefault();
+    frameAll3d();
+  } else if(code === "Space"){
+    var tag = (e.target && e.target.tagName || "").toUpperCase();
+    if(tag === "BUTTON") return;   /* native button activation */
+    e.preventDefault();             /* don't scroll */
+    if(e.repeat) return;
+    if(state.modelRec && state.animRec && state.animations3d &&
+       animDuration() > 0)
+      toggleAnimPlayback();
+  } else if(code === "Escape"){
+    var panel = $("controlsHelp"), btn = $("controlsHelpBtn");
+    if(panel && !panel.hidden){
+      panel.hidden = true;
+      if(btn) btn.setAttribute("aria-expanded", "false");
+    }
+  }
+});
+document.addEventListener("keyup", function(e){
+  if(!view3d) return;
+  var mo = view3d.motion;
+  mo.shift = !!e.shiftKey;
+  mo.slow = !!(e.altKey || e.ctrlKey);
+  if(mo.keys.delete(eventCode3d(e)) || mo.keys.size)
+    startCameraLoop();   /* glide to a stop / pick up new modifier */
+});
+window.addEventListener("blur", function(){
+  if(!view3d) return;
+  view3d.motion.keys.clear();
+  view3d.motion.shift = false;
+  view3d.motion.slow = false;
+});
+
+/* ---------- drawing ---------- */
+
+function perspective3d(fov, aspect, near, far){
+  var f = 1/Math.tan(fov/2), m = new Float32Array(16);
+  m[0] = f/aspect; m[5] = f;
+  m[10] = (far+near)/(near-far); m[11] = -1;
+  m[14] = 2*far*near/(near-far);
+  return m;
+}
+function lookAt3d(eye, target, up){
+  var z = norm3d([eye[0]-target[0], eye[1]-target[1], eye[2]-target[2]]);
+  var x = norm3d(cross3d(up, z));
+  var y = cross3d(z, x);
+  var m = new Float32Array(16);
+  m[0]=x[0]; m[1]=y[0]; m[2]=z[0];
+  m[4]=x[1]; m[5]=y[1]; m[6]=z[1];
+  m[8]=x[2]; m[9]=y[2]; m[10]=z[2];
+  m[12]=-dot3d(x,eye); m[13]=-dot3d(y,eye); m[14]=-dot3d(z,eye);
+  m[15]=1;
+  return m;
+}
+function norm3d(v){
+  var l = Math.hypot(v[0],v[1],v[2]) || 1;
+  return [v[0]/l, v[1]/l, v[2]/l];
+}
+function cross3d(a,b){
+  return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+}
+function dot3d(a,b){ return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+function mulMat3d(a,b){   /* a*b, column-major */
+  var m = new Float32Array(16);
+  for(var c=0;c<4;c++) for(var r=0;r<4;r++){
+    var s = 0;
+    for(var k=0;k<4;k++) s += a[k*4+r] * b[c*4+k];
+    m[c*4+r] = s;
+  }
+  return m;
+}
+
+function draw3d(){
+  if(!view3d || !view3d.scene || state.tab !== "3d") return;
+  var gl = view3d.gl, canvas = view3d.canvas, cam = view3d.camera;
+  var dpr = Math.min(2, window.devicePixelRatio || 1);
+  var w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  var h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if(canvas.width !== w || canvas.height !== h){
+    canvas.width = w; canvas.height = h;
+  }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.063, 0.086, 0.137, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);          /* winding vs culling unverified */
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  var eye = [
+    cam.target[0] + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw),
+    cam.target[1] + cam.dist * Math.sin(cam.pitch),
+    cam.target[2] + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw)
+  ];
+  /* Near/far track distance + scene size so flying into a level
+     doesn't clip the wall in front of you, while the far/near
+     ratio stays small enough for depth precision. */
+  var far = cam.dist + cam.radius*8;   /* dist + scene diameter ×4 */
+  var near = Math.max(0.01, cam.dist/1000, far/50000);
+  if(near >= far) near = far/100;
+  var mv = lookAt3d(eye, cam.target, [0,1,0]);
+  var mvp = mulMat3d(perspective3d(55*Math.PI/180, w/h, near, far), mv);
+
+  var loc = view3d.loc;
+  gl.useProgram(view3d.prog);
+  gl.uniformMatrix4fv(loc.uMVP, false, mvp);
+  gl.uniformMatrix4fv(loc.uMV, false, mv);
+  gl.uniform1i(loc.uTex, 0);
+  gl.uniform1f(loc.uUseVC, state.vertexColors3d ? 1 : 0);
+  gl.uniform1f(loc.uWire, state.wireframe3d ? 1 : 0);
+  gl.uniform1f(loc.uLighting, state.lighting3d ? 1 : 0);
+  gl.activeTexture(gl.TEXTURE0);
+
+  view3d.scene.groups.forEach(function(g){
+    var useTex = state.showTextures3d && g.textured;
+    gl.uniform1f(loc.uUseTex, useTex ? 1 : 0);
+    gl.bindTexture(gl.TEXTURE_2D,
+      !useTex ? view3d.whiteTex
+              : g.texObj ? glTexture3d(g.texObj) : view3d.checkerTex);
+    bindAttrib3d(loc.aPos, g.posBuf, 3, gl.FLOAT, false);
+    bindAttrib3d(loc.aNormal, g.nrmBuf, 3, gl.FLOAT, false);
+    bindAttrib3d(loc.aUV, g.uvBuf, 2, gl.FLOAT, false);
+    bindAttrib3d(loc.aColor, g.colBuf, 4, gl.UNSIGNED_BYTE, true);
+    bindAttrib3d(loc.aMat, g.matBuf, 4, gl.UNSIGNED_BYTE, true);
+    if(state.wireframe3d){
+      if(!g.lineBuf){
+        var lines = new Uint32Array(g.indexCount * 2), wpos = 0;
+        for(var i=0;i<g.indexCount;i+=3){
+          var a = g.indices[i], b = g.indices[i+1], c = g.indices[i+2];
+          lines[wpos++] = a; lines[wpos++] = b;
+          lines[wpos++] = b; lines[wpos++] = c;
+          lines[wpos++] = c; lines[wpos++] = a;
+        }
+        g.lineBuf = makeBuffer3d(gl.ELEMENT_ARRAY_BUFFER, lines);
+        g.lineCount = lines.length;
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.lineBuf);
+      gl.drawElements(gl.LINES, g.lineCount, gl.UNSIGNED_INT, 0);
+    } else {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.idxBuf);
+      gl.drawElements(gl.TRIANGLES, g.indexCount, gl.UNSIGNED_INT, 0);
+    }
+  });
+}
+function bindAttrib3d(loc, buf, size, type, normalized){
+  var gl = view3d.gl;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, size, type, normalized, 0, 0);
+}
+
+/* =====================================================================
+   Detail panel
+   ===================================================================== */
+
+function download(blob, filename){
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+}
+function safeFilename(s){
+  return (s || "unnamed").replace(/[^\w.\-]+/g, "_").slice(0, 80) || "unnamed";
+}
+
+function showDetail(html){
+  var d = $("detail");
+  d.innerHTML = html;
+  d.classList.add("open");
+  d.setAttribute("aria-hidden", "false");
+  d.scrollTop = 0;
+  var close = d.querySelector(".close-btn");
+  if(close) close.addEventListener("click", closeDetail);
+}
+function closeDetail(){
+  var d = $("detail");
+  d.classList.remove("open");
+  d.setAttribute("aria-hidden", "true");
+  state.selectedTex = null;
+  state.selectedRec = null;
+}
+document.addEventListener("keydown", function(e){
+  if(e.key === "Escape") closeDetail();
+});
+
+function orientationLabel(){
+  return state.flipVertical
+    ? "Flipped vertically — upright (A2M stores textures upside down)"
+    : "Raw stored orientation (upside down for most textures; upright for font atlases)";
+}
+
+function refreshDetailPreview(tex){
+  var host = $("detailPreview");
+  if(!host) return;
+  host.innerHTML = "";
+  try{
+    var full = orientedCanvas(tex);
+    var view = document.createElement("canvas");
+    view.width = full.width; view.height = full.height;
+    view.getContext("2d").drawImage(full, 0, 0);
+    host.appendChild(view);
+  }catch(err){
+    host.textContent = "Could not decode this texture: " + err.message;
+  }
+  var ov = $("orientationValue");
+  if(ov) ov.textContent = orientationLabel();
+}
+
+function openTextureDetail(tex){
+  state.selectedTex = tex; state.selectedRec = null;
+  showDetail(
+    '<div class="detail-head"><h3><span class="kind">TEXTURE</span>' +
+      esc(tex.name || "(unnamed)") + "</h3>" +
+      '<button type="button" class="close-btn" aria-label="Close">✕</button></div>' +
+    '<div class="detail-preview" id="detailPreview"></div>' +
+    '<dl class="kv">' +
+      "<dt>Dimensions</dt><dd>" + tex.width + " × " + tex.height + " px</dd>" +
+      "<dt>GX format</dt><dd>" + esc(tex.formatName) + " (" + tex.format + ")" +
+        (tex.mipmaps ? " · with mipmaps (base level shown)" : "") + "</dd>" +
+      "<dt>Orientation</dt><dd id=\"orientationValue\">" + orientationLabel() + "</dd>" +
+      "<dt>Level</dt><dd>" + esc(tex.level) + "</dd>" +
+      "<dt>Source file</dt><dd class=\"mono\">" + esc(tex.path) + "</dd>" +
+    "</dl>" +
+    '<button type="button" class="btn primary" id="dlPng">Download PNG</button>'
+  );
+  refreshDetailPreview(tex);
+  $("dlPng").addEventListener("click", function(){
+    orientedCanvas(tex).toBlob(function(blob){
+      if(blob) download(blob, safeFilename(tex.name) + ".png");
+    }, "image/png");
+  });
+  renderContentSelection();
+}
+
+function extractStrings(payload, maxCount){
+  var out = [], start = -1;
+  for(var i=0;i<=payload.length;i++){
+    var c = i < payload.length ? payload[i] : 0;
+    var printable = c >= 0x20 && c < 0x7f;
+    if(printable && start < 0) start = i;
+    if(!printable && start >= 0){
+      if(i - start >= 4){
+        var s = "";
+        for(var j=start;j<i;j++) s += String.fromCharCode(payload[j]);
+        out.push(s.length > 160 ? s.slice(0,160) + "…" : s);
+        if(out.length >= maxCount) return out;
+      }
+      start = -1;
+    }
+  }
+  return out;
+}
+
+function hexDump(payload, maxBytes){
+  var n = Math.min(payload.length, maxBytes), lines = [];
+  for(var off=0; off<n; off+=16){
+    var hex = "", asc = "";
+    for(var i=0;i<16;i++){
+      if(off+i < n){
+        var b = payload[off+i];
+        hex += (b<16?"0":"") + b.toString(16) + " ";
+        asc += (b>=0x20 && b<0x7f) ? String.fromCharCode(b) : ".";
+      } else { hex += "   "; asc += " "; }
+      if(i === 7) hex += " ";
+    }
+    var offStr = off.toString(16);
+    while(offStr.length < 8) offStr = "0" + offStr;
+    lines.push(offStr + "  " + hex + " |" + asc + "|");
+  }
+  return lines.join("\n");
+}
+
+function openRecordDetail(rec){
+  state.selectedRec = rec; state.selectedTex = null;
+  var game = gameNameForVersion(rec.version);
+  var strings = extractStrings(rec.payload, 60);
+  var title = rec.label || rec.className;
+  var html =
+    '<div class="detail-head"><h3><span class="kind">LEVEL RECORD</span>' +
+      esc(title) + "</h3>" +
+      '<button type="button" class="close-btn" aria-label="Close">✕</button></div>' +
+    '<dl class="kv">' +
+      "<dt>Class</dt><dd class=\"mono\">" + rec.classId + " · " + esc(rec.className) + "</dd>" +
+      "<dt>Instance id</dt><dd>" + rec.instanceId +
+        (rec.instanceId === -1 ? " (singleton)" : "") + "</dd>" +
+      "<dt>Record #</dt><dd>" + rec.index + "</dd>" +
+      "<dt>Size</dt><dd>" + fmtBytes(rec.size) + " (" + fmtNum(rec.size) + " bytes)</dd>" +
+      "<dt>Payload offset</dt><dd class=\"mono\">0x" + rec.offset.toString(16) + "</dd>" +
+      "<dt>Level</dt><dd>" + esc(rec.level) + "</dd>" +
+      "<dt>Source file</dt><dd class=\"mono\">" + esc(rec.path) + "</dd>" +
+      (game ? "<dt>Game</dt><dd>" + game + " (GHR version " + rec.version + ")</dd>" : "") +
+    "</dl>" +
+    '<button type="button" class="btn primary" id="dlPayload">Download payload (.bin)</button>';
+  if(strings.length){
+    html += "<h4>STRINGS IN PAYLOAD" +
+      (strings.length >= 60 ? " (FIRST 60)" : "") + '</h4><ul class="strings">' +
+      strings.map(function(s){ return "<li>" + esc(s) + "</li>"; }).join("") + "</ul>";
+  }
+  html += "<h4>HEX — FIRST " + Math.min(256, rec.payload.length) + " BYTES</h4>" +
+    '<pre class="hex">' + esc(hexDump(rec.payload, 256)) + "</pre>";
+  showDetail(html);
+  $("dlPayload").addEventListener("click", function(){
+    download(new Blob([rec.payload], {type:"application/octet-stream"}),
+      safeFilename(rec.level + "_" + rec.index + "_" +
+        (rec.label || rec.className)) + ".bin");
+  });
+  renderContentSelection();
+}
+
+/* Refresh selected highlighting without a full re-render cost concern. */
+function renderContentSelection(){
+  if(state.tab === "textures"){
+    /* Cards keep their canvases; just move the .selected class. */
+    var cards = $("content").querySelectorAll(".tex-card");
+    Array.prototype.forEach.call(cards, function(c){ c.classList.remove("selected"); });
+  }
+}
+</script>
+</body>
+</html>
