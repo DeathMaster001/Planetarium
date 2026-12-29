@@ -456,12 +456,14 @@
       <select class="model-picker" id="modelPicker" aria-label="3D geometry: level or model" hidden></select>
       <button class="toggle-btn" id="texToggle" type="button" aria-pressed="true" hidden>Textures</button>
       <button class="toggle-btn" id="wireToggle" type="button" aria-pressed="false" hidden>Wireframe</button>
-      <button class="toggle-btn" id="vcToggle" type="button" aria-pressed="true" hidden>Vertex colors</button>
-      <button class="toggle-btn" id="lightToggle" type="button" aria-pressed="true" hidden>Lighting</button>
+      <button class="toggle-btn" id="vcToggle" type="button" aria-pressed="true" hidden
+        title="Engine vertex colors: static level geometry is texture × vertex color (baked lighting); models (placed objects, collectibles, Scooby Snacks) add the vertex color to material × 0.8 lighting, so black vertex color means no glow, not black. Off: texture only for static geometry, texture × material × 0.8 for models">Vertex colors</button>
+      <button class="toggle-btn" id="lightToggle" type="button" aria-pressed="true" hidden
+        title="Viewer directional light for form shading, multiplied over the engine vertex-color result; off is the flat engine-approximation look">Lighting</button>
       <button class="toggle-btn" id="placementsToggle" type="button" aria-pressed="true" hidden
         title="Show placed objects (enemies, props) decoded from DT_DYN_PROP_CONTAINER in the static level view; collectibles have their own toggle">Placements</button>
       <button class="toggle-btn" id="collectiblesToggle" type="button" aria-pressed="true" hidden
-        title="Show collectible models as part of the level geometry (static level view only; they stay visible even with Placements off)">Collectibles</button>
+        title="Show collectible models — including Scooby Snacks — as part of the level geometry (static level view only; they stay visible even with Placements off)">Collectibles</button>
       <button class="toggle-btn" id="animToggle" type="button" aria-pressed="true" hidden>Animations</button>
       <button class="btn" id="frameBtn" type="button" hidden>Frame all</button>
       <input class="search" id="search" type="search" placeholder="Search…" aria-label="Search">
@@ -502,12 +504,19 @@
       render in bind pose where the game places them (the <b>Placements</b> toggle
       hides them), and the <b>Placed objects</b> list below the view searches them
       by script/model and click-focuses the camera. Collectibles in both games
-      (snack boxes, mubber, costume coins, crystal gems, eggs, …) render as
+      (Scooby Snacks, snack boxes, mubber, costume coins, crystal gems, eggs, …) render as
       part of the level geometry where the game places them — the
       <b>Collectibles</b> toggle hides them (they stay visible even with
       <b>Placements</b> off), and the list's chips filter by collectible type;
       template placements that scripts spawn from at runtime are labelled
-      <b>template</b> and are not rendered. A model's animation list comes
+      <b>template</b> and are not rendered. Scooby Snacks are not placed
+      objects at all: their positions are Maya transforms baked into the
+      <span style="font-family:var(--mono);font-size:12.5px">apiglobalfunc</span>
+      script (the <span style="font-family:var(--mono);font-size:12.5px">Cookies</span>
+      groups), decoded and rendered with the snack model where the game
+      puts them. <b>Vertex colors</b> follows the engine: baked lighting on
+      static geometry, an additive glow term on models — so a collectible
+      with black vertex colors is lit by its material, not rendered black. A model's animation list comes
       from its placed-object descriptors when it is placed in the level.
     </div>
   </main>
@@ -838,7 +847,8 @@ GeoReader.prototype.str = function(n){
    u32 pipeline_flags, u32 texture_count, per texture u32 flags + name[32]. */
 function parseGeoMaterial(r){
   var color = [r.d[r.p], r.d[r.p+1], r.d[r.p+2], r.d[r.p+3]];
-  r.skip(4 + 12);
+  r.skip(4);
+  var params = [r.f32(), r.f32(), r.f32()];
   var vertexFlags = r.u32(), pipelineFlags = r.u32();
   var texCount = r.u32(), textures = [];
   for(var i=0;i<texCount;i++){
@@ -846,7 +856,8 @@ function parseGeoMaterial(r){
     textures.push(r.str(32));
   }
   return {
-    color: color, vertexFlags: vertexFlags, pipelineFlags: pipelineFlags,
+    color: color, params: params,
+    vertexFlags: vertexFlags, pipelineFlags: pipelineFlags,
     textures: textures, texture: textures.length ? textures[0] : null
   };
 }
@@ -926,6 +937,10 @@ function geoMesh(kind, material, verts, tail){
     kind: kind,
     texture: material ? material.texture : null,
     materialColor: material ? material.color : [255,255,255,255],
+    materialParams: material ? material.params : [0,0.8,0],
+    pipelineFlags: material ? material.pipelineFlags : 0,
+    vertexFlags: material ? material.vertexFlags : 0,
+    isModel: false,   /* set by parseStaticGeometry/parseModelGeometry */
     vertexCount: verts.pos.length / 3,
     pos: verts.pos, normal: verts.normal, uv: verts.uv, color: verts.color,
     weights: verts.weights || null, bones: verts.bones || null,
@@ -984,6 +999,8 @@ function parseStaticSurface(r, materials){
       if(meshType !== 0){
         meshes.push({
           kind:"skipped", texture:mat.texture, materialColor:mat.color,
+          materialParams:mat.params, pipelineFlags:mat.pipelineFlags,
+          vertexFlags:mat.vertexFlags, isModel:false,
           vertexCount:0, pos:new Float32Array(0), normal:null, uv:null, color:null,
           weights:null, bones:null, jointIndices:null, skinSurface:false,
           triangles:new Uint32Array(0), formB:false
@@ -1041,9 +1058,13 @@ function parseStaticGeometry(payload){
   }
   var meshes = parseStaticContainer(r);
   r.skip(leaves * 40);       /* per-leaf data */
+  /* Class-24 meshes (incl. env clones) carry baked-lighting vertex
+     colors; the shader treats them differently from class-91 models. */
+  var allMeshes = meshes.concat(envMeshes);
+  allMeshes.forEach(function(m){ m.isModel = false; });
   return {
     instanceId: instanceId, nodeCount: nodeCount, leafCount: leafCount,
-    meshes: meshes.concat(envMeshes),
+    meshes: allMeshes,
     trailerBytes: r.remaining()   /* lights section, not decoded */
   };
 }
@@ -1092,6 +1113,7 @@ function parseModelGeometry(payload){
       for(k=0;k<rigidJoints;k++) rigidIndices.push(r.u16());
       meshes = meshes.concat(parseDynamicSurface(r, rigidIndices, false));
     }
+    meshes.forEach(function(m){ m.isModel = true; });
     lods.push(meshes);
   }
   return {
@@ -1652,6 +1674,7 @@ function resolveLevelPlacements(level){
   var result = {
     placements: [], error: null, containers: 0,
     collectibles: {total:0, rendered:0, template:0, byType:[]},
+    snacks: null,   /* filled by annotateSnacks (emptySnacks shape) */
     stats: {glos:0, descriptors:0, placedModels:0, withModel:0,
             withoutModel:0, originWithoutModel:0, scriptResolved:0,
             unresolvedModels:0}
@@ -1723,9 +1746,12 @@ function resolveLevelPlacements(level){
       });
     });
     annotateCollectibles(result);
+    annotateSnacks(level, result);
   }catch(err){
     result.placements = [];
     result.collectibles = {total:0, rendered:0, template:0, byType:[]};
+    result.snacks = {total:0, rendered:0, groups:[], snacks:[],
+                     error:null, modelLabel:""};
     result.error = err.message;
   }
   level._placements = result;
@@ -1763,6 +1789,7 @@ function placementDisplayName(p){
    other collectible sits at a real position and renders as part of
    the level geometry under the Collectibles toggle. */
 var COLLECTIBLE_TYPES = {
+  scooby_snack:       {label:"Scooby Snack",        color:"#e6c98a"},
   snack_box:          {label:"Snack box",           color:"#ff9f43"},
   exploding_snack_box:{label:"Exploding snack box", color:"#ff7a7a"},
   mubber:             {label:"Mubber",              color:"#4fd8c4"},
@@ -1851,7 +1878,10 @@ function transformPlacementPoint(p, point, scale){
    as part of the level geometry under the Collectibles toggle,
    independent of Placements), everything else placement:true (the
    Placements toggle skips those groups at draw/pick time).
-   Template collectibles produce no meshes at all. Decoded model
+   Template collectibles produce no meshes at all. Scooby Snacks
+   (apiglobalfunc Maya transforms, not placements) append the
+   cookies_ref model the same way, tagged collectible + snack.
+   Decoded model
    geometry is reused per
    record (rec._geom); only positions/normals are transformed per
    placement, uv/color/triangles are shared read-only. Objects with
@@ -1863,7 +1893,65 @@ function placedMeshesForLevel(level){
   var data = resolveLevelPlacements(level);
   var out = {meshes: [], modelsRendered: 0, modelsSkipped: 0,
              meshesSkipped: 0, collectibleModelsRendered: 0,
-             templateModelsSkipped: 0};
+             templateModelsSkipped: 0,
+             snackInstances: 0, snackMeshes: 0, snackModelsSkipped: 0};
+  /* Transform one decoded model into world space and append its
+     meshes, tagged collectible (Collectibles toggle, incl. Scooby
+     Snacks) or placement (Placements toggle). `frame` is
+     {position, lookRight, lookUp, lookAt}. Returns true if any
+     mesh was appended. */
+  function appendModel(rec, frame, scale, isCollectible, isSnack){
+    var geom;
+    try{
+      if(!rec._geom)
+        rec._geom = decodeGeometryRecord(rec.classId, rec.payload);
+      geom = rec._geom;
+    }catch(err){
+      return false;
+    }
+    var rendered = false;
+    geom.meshes.forEach(function(mesh){
+      if(!mesh.triangles.length){ out.meshesSkipped++; return; }
+      var pos = new Float32Array(mesh.pos.length);
+      var i;
+      for(i=0;i<mesh.vertexCount;i++){
+        var w = transformPlacementPoint(frame,
+          [mesh.pos[i*3], mesh.pos[i*3+1], mesh.pos[i*3+2]], scale);
+        pos[i*3] = w[0]; pos[i*3+1] = w[1]; pos[i*3+2] = w[2];
+      }
+      var normal = null;
+      if(mesh.normal){
+        normal = new Float32Array(mesh.normal.length);
+        var inv = [scale[0] ? 1/scale[0] : 0,
+                   scale[1] ? 1/scale[1] : 0,
+                   scale[2] ? 1/scale[2] : 0];
+        for(i=0;i<mesh.vertexCount;i++){
+          var nx = mesh.normal[i*3] * inv[0];
+          var ny = mesh.normal[i*3+1] * inv[1];
+          var nz = mesh.normal[i*3+2] * inv[2];
+          normal[i*3]   = nx*frame.lookRight[0] + ny*frame.lookUp[0] +
+                          nz*frame.lookAt[0];
+          normal[i*3+1] = nx*frame.lookRight[1] + ny*frame.lookUp[1] +
+                          nz*frame.lookAt[1];
+          normal[i*3+2] = nx*frame.lookRight[2] + ny*frame.lookUp[2] +
+                          nz*frame.lookAt[2];
+        }
+      }
+      var clone = {};
+      Object.keys(mesh).forEach(function(k){ clone[k] = mesh[k]; });
+      clone.pos = pos;
+      clone.normal = normal;
+      clone.collectible = !!isCollectible;
+      clone.placement = !clone.collectible;
+      clone.snack = !!isSnack;
+      clone.weights = null; clone.bones = null;
+      clone.jointIndices = null; clone.skinSurface = false;
+      out.meshes.push(clone);
+      if(isSnack) out.snackMeshes++;
+      rendered = true;
+    });
+    return rendered;
+  }
   data.placements.forEach(function(p){
     if(p.collectible && p.collectible.template){
       out.templateModelsSkipped += p.models.length;
@@ -1871,60 +1959,32 @@ function placedMeshesForLevel(level){
     }
     p.models.forEach(function(m){
       if(!m.rec){ out.modelsSkipped++; return; }
-      var geom;
-      try{
-        if(!m.rec._geom)
-          m.rec._geom = decodeGeometryRecord(m.rec.classId, m.rec.payload);
-        geom = m.rec._geom;
-      }catch(err){
-        out.modelsSkipped++;
-        return;
-      }
-      var rendered = false;
-      geom.meshes.forEach(function(mesh){
-        if(!mesh.triangles.length){ out.meshesSkipped++; return; }
-        var pos = new Float32Array(mesh.pos.length);
-        var i;
-        for(i=0;i<mesh.vertexCount;i++){
-          var w = transformPlacementPoint(p,
-            [mesh.pos[i*3], mesh.pos[i*3+1], mesh.pos[i*3+2]], m.scale);
-          pos[i*3] = w[0]; pos[i*3+1] = w[1]; pos[i*3+2] = w[2];
-        }
-        var normal = null;
-        if(mesh.normal){
-          normal = new Float32Array(mesh.normal.length);
-          var inv = [m.scale[0] ? 1/m.scale[0] : 0,
-                     m.scale[1] ? 1/m.scale[1] : 0,
-                     m.scale[2] ? 1/m.scale[2] : 0];
-          for(i=0;i<mesh.vertexCount;i++){
-            var nx = mesh.normal[i*3] * inv[0];
-            var ny = mesh.normal[i*3+1] * inv[1];
-            var nz = mesh.normal[i*3+2] * inv[2];
-            normal[i*3]   = nx*p.lookRight[0] + ny*p.lookUp[0] +
-                            nz*p.lookAt[0];
-            normal[i*3+1] = nx*p.lookRight[1] + ny*p.lookUp[1] +
-                            nz*p.lookAt[1];
-            normal[i*3+2] = nx*p.lookRight[2] + ny*p.lookUp[2] +
-                            nz*p.lookAt[2];
-          }
-        }
-        var clone = {};
-        Object.keys(mesh).forEach(function(k){ clone[k] = mesh[k]; });
-        clone.pos = pos;
-        clone.normal = normal;
-        clone.collectible = !!p.collectible;
-        clone.placement = !clone.collectible;
-        clone.weights = null; clone.bones = null;
-        clone.jointIndices = null; clone.skinSurface = false;
-        out.meshes.push(clone);
-        rendered = true;
-      });
-      if(rendered){
+      if(appendModel(m.rec, p, m.scale, !!p.collectible, false)){
         out.modelsRendered++;
         if(p.collectible) out.collectibleModelsRendered++;
       } else out.modelsSkipped++;
     });
   });
+  /* Scooby Snacks: cookies_ref model at each Maya transform from
+     apiglobalfunc (basis rows = RIGHT/UP/AT), as collectible level
+     geometry — no markers, visible with Placements off, hidden by
+     the Collectibles toggle. */
+  if(data.snacks){
+    data.snacks.snacks.forEach(function(snack){
+      if(!snack.modelRec){ out.snackModelsSkipped++; return; }
+      var m = snack.matrix;
+      var frame = {
+        position: snack.position,
+        lookRight: [m[0], m[1], m[2]],
+        lookUp: [m[4], m[5], m[6]],
+        lookAt: [m[8], m[9], m[10]]
+      };
+      if(appendModel(snack.modelRec, frame, [1,1,1], true, true)){
+        out.snackInstances++;
+        out.collectibleModelsRendered++;
+      } else out.snackModelsSkipped++;
+    });
+  }
   level._placedMeshes = out;
   return out;
 }
@@ -1998,6 +2058,245 @@ function exactAnimInstanceIds(level, modelRec){
   });
   return ids;
 }
+
+/* ---------- Scooby Snacks (Unmasked "cookies") ----------
+   Individual snacks are NOT placed objects: each level has one
+   template `cookies` Glo and one `cookiemanager` Glo, and the real
+   snack transforms are Maya-exported matrices baked into the
+   `apiglobalfunc` library script (class 69), a compiled PPC ELF .o
+   with a full symbol table:
+     g_aafMayaTransfo  float[][16]  translation [12:15], basis rows
+                                    [0:3]/[4:7]/[8:11] (row-vector,
+                                    same convention as DTGlo
+                                    RIGHT/UP/AT)
+     g_aiGroup_<Name>  int[]        MayaTransfo indices (some groups
+                                    hold DTGlo UIDs instead)
+     g_aaiAll_Groups   int*[]       group table; index = group ID,
+                                    pointers recovered from
+                                    R_PPC_ADDR32 relocations
+   CookieManager pools dynamic-geometry instances of the Cookies1b
+   model at the `Cookies` / `Cookies_*` / `Cookie_*` group transforms
+   (hubs swap sets by game state; Planetarium shows every unique
+   snack). `Fortune_Cookies` (breakable props) and
+   `All_CookieSectorCubes` (sector volumes) are not snacks and the
+   name pattern below excludes both. Verified against cookies.py:
+   1,734 unique snacks in 16 Unmasked levels, none in boss/menu/art
+   levels or in Scaler (whose apiglobalfunc has no Cookies groups).
+   The template cookies/exploding_cookie/cookiemanager Glos are
+   never rendered as snacks. */
+
+var SNACK_GROUP_RE = /^Cookies?(_|$)/;
+
+function emptySnacks(){
+  return {total:0, rendered:0, groups:[], snacks:[], error:null,
+          modelLabel:""};
+}
+
+/* Script record payload: u32 instance, u32 1, u32 name_len, name,
+   then the ELF .o. Returns {text, textOff, symbols, relocs} where
+   symbol values are .text offsets and relocs maps .text offset ->
+   referenced symbol name. Throws on malformed input. */
+function parseScriptElf(payload){
+  if(payload.length < 12) throw new Error("script record too small");
+  var dv = new DataView(payload.buffer, payload.byteOffset,
+                        payload.byteLength);
+  var nameLen = dv.getUint32(8);
+  var elfOff = 12 + nameLen;
+  if(nameLen > 256 || elfOff + 52 > payload.length ||
+     payload[elfOff] !== 0x7f || payload[elfOff+1] !== 0x45 ||
+     payload[elfOff+2] !== 0x4c || payload[elfOff+3] !== 0x46)
+    throw new Error("no ELF after script name");
+  if(payload[elfOff+4] !== 1 || payload[elfOff+5] !== 2)
+    throw new Error("script ELF is not ELF32 big-endian");
+  function u16(o){ return dv.getUint16(elfOff + o); }
+  function u32(o){ return dv.getUint32(elfOff + o); }
+  var shoff = u32(32), shentsize = u16(46), shnum = u16(48),
+      shstrndx = u16(50);
+  if(shentsize < 40 || shoff + shnum * shentsize > payload.length - elfOff)
+    throw new Error("script ELF section table out of bounds");
+  var secs = [], i;
+  for(i=0;i<shnum;i++){
+    var o = shoff + i * shentsize;
+    secs.push({nameOff:u32(o), type:u32(o+4), off:u32(o+16),
+               size:u32(o+20), link:u32(o+24), name:""});
+  }
+  function cstr(tabOff, nameOff){
+    var start = elfOff + tabOff + nameOff, s = "";
+    if(start < elfOff || start >= payload.length) return s;
+    for(var j=start;j<payload.length && payload[j] !== 0;j++)
+      s += String.fromCharCode(payload[j]);
+    return s;
+  }
+  if(shstrndx < secs.length)
+    secs.forEach(function(sec){
+      sec.name = cstr(secs[shstrndx].off, sec.nameOff);
+    });
+  var textSec = null;
+  secs.forEach(function(sec){ if(sec.name === ".text") textSec = sec; });
+  if(!textSec) throw new Error("script ELF has no .text section");
+  var symbols = new Map(), symList = [];
+  secs.forEach(function(sec){
+    if(sec.type !== 2) return;               /* SHT_SYMTAB */
+    var strtab = secs[sec.link];
+    if(!strtab) return;
+    for(var k=0;k+16<=sec.size;k+=16){
+      var so = sec.off + k;
+      var nameOff = u32(so), value = u32(so+4), size = u32(so+8);
+      var ndx = u16(so+14);
+      var name = nameOff ? cstr(strtab.off, nameOff) : "";
+      symList.push({name:name, value:value, size:size, ndx:ndx});
+      if(name && ndx !== 0) symbols.set(name, {value:value, size:size});
+    }
+  });
+  var relocs = new Map();
+  secs.forEach(function(sec){
+    if(sec.type !== 4) return;               /* SHT_RELA */
+    for(var k=0;k+12<=sec.size;k+=12){
+      var ro = sec.off + k;
+      var rOff = u32(ro), rInfo = u32(ro+4);
+      var sym = symList[Math.floor(rInfo / 256)];
+      relocs.set(rOff, sym ? sym.name : "");
+    }
+  });
+  return {dv:dv, textOff:elfOff + textSec.off, textSize:textSec.size,
+          symbols:symbols, relocs:relocs};
+}
+
+/* Snack placements from one apiglobalfunc record. Returns
+   {groups:[{id,name,count}], snacks:[{mayaIndex, position, matrix,
+   groups:[names]}]} deduplicated by Maya index (W3L0's Cookies is
+   the union of its subgroups; W3L5's Cookies_Plane is a subset). */
+function parseSnackGroups(scriptRec){
+  var elf = parseScriptElf(scriptRec.payload);
+  var transfoSym = elf.symbols.get("g_aafMayaTransfo");
+  var groupsSym = elf.symbols.get("g_aaiAll_Groups");
+  if(!transfoSym || !groupsSym) return {groups:[], snacks:[]};
+  var matrixCount = Math.floor(transfoSym.size / 64);
+  function matrixAt(idx){
+    var base = elf.textOff + transfoSym.value + idx * 64, m = [];
+    for(var k=0;k<16;k++) m.push(elf.dv.getFloat32(base + k * 4));
+    return m;
+  }
+  /* Group order = g_aaiAll_Groups pointer table (relocations). */
+  var order = [];
+  for(var off=groupsSym.value; off+4<=groupsSym.value+groupsSym.size;
+      off+=4){
+    var target = elf.relocs.get(off) || "";
+    order.push(target.indexOf("g_aiGroup_") === 0
+      ? target.slice("g_aiGroup_".length) : null);
+  }
+  var groups = [], byIndex = new Map();
+  order.forEach(function(name, gid){
+    if(!name || !SNACK_GROUP_RE.test(name)) return;
+    var sym = elf.symbols.get("g_aiGroup_" + name);
+    if(!sym) return;
+    var values = [], k;
+    for(k=0;k+4<=sym.size;k+=4)
+      values.push(elf.dv.getInt32(elf.textOff + sym.value + k));
+    /* DTGlo-UID groups (values >= 0x2a000000) are not snack
+       transforms; cookie groups are always Maya indices. */
+    if(values.length && values.every(function(v){
+         return v >= 0x2a000000;
+       })) return;
+    groups.push({id:gid, name:name, count:values.length});
+    values.forEach(function(idx){
+      if(idx < 0 || idx >= matrixCount)
+        throw new Error("cookie group " + name + ": Maya index " +
+                        idx + " out of range 0.." + (matrixCount-1));
+      var entry = byIndex.get(idx);
+      if(!entry){
+        var m = matrixAt(idx);
+        entry = {mayaIndex:idx, position:[m[12], m[13], m[14]],
+                 matrix:m, groups:[], modelRec:null, sourcePath:""};
+        byIndex.set(idx, entry);
+      }
+      if(entry.groups.indexOf(name) < 0) entry.groups.push(name);
+    });
+  });
+  var snacks = Array.from(byIndex.values()).sort(function(a, b){
+    return a.mayaIndex - b.mayaIndex;
+  });
+  return {groups:groups, snacks:snacks};
+}
+
+/* The snack model: the `cookies` Glo's model descriptor
+   (cookies_ref), falling back to a cookies_ref record by name in
+   the same source file, then anywhere in the level. */
+function snackModelRec(level, result, sourcePath){
+  var fromGlo = null;
+  result.placements.forEach(function(p){
+    if(fromGlo || p.sourcePath !== sourcePath) return;
+    if((p.scriptLabel || "").toLowerCase() !== "cookies") return;
+    p.models.forEach(function(m){ if(m.rec && !fromGlo) fromGlo = m.rec; });
+  });
+  if(fromGlo) return fromGlo;
+  var byName = null, anywhere = null;
+  level.records.forEach(function(rec){
+    if(rec.classId !== 91) return;
+    var base = placementBaseName(rec.label || "")
+      .toLowerCase().replace(/\.[^.]*$/, "");
+    if(base !== "cookies_ref") return;
+    if(rec.path === sourcePath && !byName) byName = rec;
+    if(!anywhere) anywhere = rec;
+  });
+  return byName || anywhere;
+}
+
+/* Parse snacks for every source file in the level and fold them
+   into the collectibles summary as the scooby_snack type. Never
+   throws: a decode failure lands in result.snacks.error so placed
+   objects still render. */
+function annotateSnacks(level, result){
+  var snacks = emptySnacks();
+  result.snacks = snacks;
+  try{
+    var seenPaths = new Set();
+    level.records.forEach(function(rec){
+      if(rec.classId !== 69) return;
+      if((rec.label || "").toLowerCase() !== "apiglobalfunc") return;
+      if(seenPaths.has(rec.path)) return;
+      seenPaths.add(rec.path);
+      var parsed = parseSnackGroups(rec);
+      if(!parsed.snacks.length) return;
+      var modelRec = snackModelRec(level, result, rec.path);
+      parsed.groups.forEach(function(g){
+        var existing = null;
+        snacks.groups.forEach(function(e){
+          if(e.name === g.name) existing = e;
+        });
+        if(existing) existing.count += g.count;
+        else snacks.groups.push({id:g.id, name:g.name, count:g.count});
+      });
+      parsed.snacks.forEach(function(snack){
+        snack.modelRec = modelRec;
+        snack.sourcePath = rec.path;
+        snacks.snacks.push(snack);
+        if(modelRec) snacks.rendered++;
+      });
+      if(modelRec && !snacks.modelLabel)
+        snacks.modelLabel = placementBaseName(modelRec.label || "");
+    });
+    snacks.total = snacks.snacks.length;
+    if(snacks.total){
+      var coll = result.collectibles;
+      coll.total += snacks.total;
+      coll.rendered += snacks.rendered;
+      coll.byType.push({key:"scooby_snack", label:"Scooby Snack",
+                        color:COLLECTIBLE_TYPES.scooby_snack.color,
+                        total:snacks.total,
+                        rendered:snacks.rendered, template:0});
+      coll.byType.sort(function(a, b){
+        return b.rendered - a.rendered || b.total - a.total ||
+          a.label.localeCompare(b.label);
+      });
+    }
+  }catch(err){
+    snacks.error = err.message;
+    snacks.total = snacks.snacks.length;
+  }
+  return snacks;
+}
+
 /* PLACEMENT-DECODER-END */
 
 /* =====================================================================
@@ -2617,9 +2916,11 @@ $("flipToggle").addEventListener("click", function(){
 });
 
 /* =====================================================================
-   3D view — WebGL, batched by texture. Color is texture × vertex color ×
-   material color, optionally × viewer lighting (ambient + directional,
-   toggleable; off is the flat unlit look). Textures upload in raw stored orientation and UVs
+   3D view — WebGL, batched by texture. Color follows the engine
+   vertex-color rule (see vertexColorMultiplier): static geometry
+   texture × vertex color, models texture × clamp(material × 0.8
+   + vertex color); optionally × viewer lighting (ambient +
+   directional, toggleable; off is the flat engine approximation). Textures upload in raw stored orientation and UVs
    are used as-is: game v=0 is the image bottom, which is the top row
    of the stored (upside-down) texture — exactly what WebGL samples at
    v=0 without UNPACK_FLIP_Y. So models are correctly textured
@@ -3112,6 +3413,11 @@ function render3d(){
               " collectible" +
               (placementsData.collectibles.total === 1 ? "" : "s") +
               " (" + fmtNum(placementsData.collectibles.rendered) + " rendered)"
+            : "") +
+          (placementsData.snacks && placementsData.snacks.total
+            ? " · " + fmtNum(placementsData.snacks.total) +
+              " Scooby Snack" +
+              (placementsData.snacks.total === 1 ? "" : "s")
             : "")
         : "");
   $("scopeLine").innerHTML =
@@ -3132,6 +3438,10 @@ function render3d(){
   if(s.skipped)
     notes.push(fmtNum(s.skipped) + " mesh" + (s.skipped === 1 ? "" : "es") +
       " with no triangles skipped.");
+  if(s.shadowSkipped)
+    notes.push(fmtNum(s.shadowSkipped) + " shadow-volume mesh" +
+      (s.shadowSkipped === 1 ? "" : "es") +
+      " hidden (not visible surfaces in-game).");
   if(state.animUnmatched)
     notes.push(fmtNum(state.animUnmatched) + " animation" +
       (state.animUnmatched === 1 ? "" : "s") +
@@ -3179,7 +3489,33 @@ function render3d(){
           "Collectibles toggle hides them, and the chips below filter " +
           "the list by type.");
       } else {
-        notes.push("No collectible placements in this level.");
+        notes.push("No collectibles in this level.");
+      }
+      var snacks = placementsData.snacks;
+      if(snacks && snacks.error)
+        notes.push('<span class="warn">Scooby Snacks could not be ' +
+          "decoded: " + esc(snacks.error) + "</span>");
+      else if(snacks && snacks.total){
+        var groupText = snacks.groups.map(function(g){
+          return esc(g.name) + " " + fmtNum(g.count);
+        }).join(", ");
+        notes.push("Scooby Snacks: " + fmtNum(snacks.total) +
+          " in this level (" + groupText + "), decoded from the " +
+          "apiglobalfunc Maya transforms and rendered as level " +
+          "geometry" +
+          (snacks.modelLabel
+            ? " with the " + esc(snacks.modelLabel) + " model"
+            : "") +
+          " (" + fmtNum(placed ? placed.snackInstances : 0) +
+          " instances, " + fmtNum(s.snackMeshes) + " meshes). " +
+          "Hubs and W0L1 swap snack sets by game state in-game; " +
+          "all sets are shown here. The chips below filter the " +
+          "list to Scooby Snacks; click one to fly to it.");
+        if(placed && placed.snackModelsSkipped)
+          notes.push('<span class="warn">' +
+            fmtNum(placed.snackModelsSkipped) +
+            " Scooby Snack(s) could not be rendered (no cookies_ref " +
+            "model record in this level).</span>");
       }
     }
   }
@@ -3214,11 +3550,19 @@ function attachPlacementsPanel(){
   });
   list.addEventListener("click", function(e){
     var btn = e.target;
-    while(btn && !(btn.getAttribute && btn.getAttribute("data-placement")))
+    while(btn && !(btn.getAttribute &&
+                   (btn.getAttribute("data-placement") !== null ||
+                    btn.getAttribute("data-snack") !== null)))
       btn = btn.parentNode;
     if(!btn || !view3d || !view3d.placementsData) return;
-    var p = view3d.placementsData.placements[
-      Number(btn.getAttribute("data-placement"))];
+    var data = view3d.placementsData;
+    if(btn.getAttribute("data-snack") !== null){
+      var snack = data.snacks &&
+        data.snacks.snacks[Number(btn.getAttribute("data-snack"))];
+      if(snack) focusSnack(snack);
+      return;
+    }
+    var p = data.placements[Number(btn.getAttribute("data-placement"))];
     if(p) focusPlacement(p);
   });
 }
@@ -3227,7 +3571,9 @@ function updatePlacementsPanel(){
   var panel = $("placementsPanel");
   if(!panel) return;
   var data = view3d && view3d.placementsData;
-  if(!data || state.modelRec || !data.placements.length){
+  if(!data || state.modelRec ||
+     (!data.placements.length &&
+      !(data.snacks && data.snacks.total))){
     panel.hidden = true;
     return;
   }
@@ -3260,8 +3606,11 @@ function updatePlacementsPanel(){
         esc(label) + ' <span class="chip-count">' + esc(count) +
         "</span></button>";
     };
-    var chipsHtml = chip("", "All objects", fmtNum(data.stats.glos), null,
-                         "Show every placed object");
+    var snackTotal = data.snacks ? data.snacks.total : 0;
+    var chipsHtml = chip("", "All objects",
+      fmtNum(data.stats.glos + snackTotal), null,
+      "Show every placed object" +
+        (snackTotal ? " and Scooby Snack" : ""));
     if(coll.total){
       chipsHtml += chip("collectibles", "Collectibles",
         fmtNum(coll.total) + " · " + fmtNum(coll.rendered) + " rendered",
@@ -3282,14 +3631,12 @@ function updatePlacementsPanel(){
     chips.innerHTML = chipsHtml;
   }
   var q = state.placementSearch.trim().toLowerCase();
-  var matches = [];
+  var filter = state.placementFilter;
+  var matches = [];   /* {kind:"placement"|"snack", index, name, model} */
   data.placements.forEach(function(p, i){
-    if(state.placementFilter === "collectibles" && !p.collectible)
-      return;
-    if(state.placementFilter &&
-       state.placementFilter !== "collectibles" &&
-       (!p.collectible || p.collectible.key !== state.placementFilter))
-      return;
+    if(filter === "collectibles" && !p.collectible) return;
+    if(filter && filter !== "collectibles" &&
+       (!p.collectible || p.collectible.key !== filter)) return;
     if(q){
       var hay = (p.scriptLabel + " " + placementModelNames(p).join(" ") +
         (p.collectible
@@ -3300,31 +3647,70 @@ function updatePlacementsPanel(){
         " 0x" + (p.uid >>> 0).toString(16)).toLowerCase();
       if(hay.indexOf(q) < 0) return;
     }
-    matches.push(i);
+    matches.push({kind:"placement", index:i,
+                  name:placementDisplayName(p),
+                  model:p.models.length ? 0 : 1});
   });
+  /* Scooby Snacks are list rows too (not placements): they show
+     under All / Collectibles / Scooby Snack, searchable by group. */
+  if(data.snacks && (!filter || filter === "collectibles" ||
+                     filter === "scooby_snack")){
+    data.snacks.snacks.forEach(function(snack, i){
+      if(q){
+        var hay = ("scooby snack cookies cookie collectible " +
+          snack.groups.join(" ") + " maya " + snack.mayaIndex)
+          .toLowerCase();
+        if(hay.indexOf(q) < 0) return;
+      }
+      matches.push({kind:"snack", index:i, name:"Scooby Snack",
+                    model:snack.modelRec ? 0 : 1});
+    });
+  }
   /* Model-bearing objects first (they're what's visible), then name. */
   matches.sort(function(a, b){
-    var pa = data.placements[a], pb = data.placements[b];
-    var ma = pa.models.length ? 0 : 1, mb = pb.models.length ? 0 : 1;
-    if(ma !== mb) return ma - mb;
-    return placementDisplayName(pa).localeCompare(
-      placementDisplayName(pb), undefined,
-      {numeric:true, sensitivity:"base"}) || a - b;
+    if(a.model !== b.model) return a.model - b.model;
+    return a.name.localeCompare(b.name, undefined,
+      {numeric:true, sensitivity:"base"}) ||
+      (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) ||
+      a.index - b.index;
   });
   var shown = matches.slice(0, PLACEMENT_LIST_CAP);
   $("placementsCount").textContent =
-    fmtNum(matches.length) + " of " + fmtNum(data.stats.glos) +
-    " · " + fmtNum(data.stats.withModel) + " with models · " +
+    fmtNum(matches.length) + " of " +
+    fmtNum(data.stats.glos + (data.snacks ? data.snacks.total : 0)) +
+    " · " + fmtNum(data.stats.withModel) + " placed with models · " +
     fmtNum(data.stats.withoutModel) + " without (not rendered)" +
+    (data.snacks && data.snacks.total
+      ? " · " + fmtNum(data.snacks.total) + " Scooby Snacks"
+      : "") +
     (matches.length > PLACEMENT_LIST_CAP
       ? " · showing first " + PLACEMENT_LIST_CAP : "");
   if(!shown.length){
     $("placementsList").innerHTML =
-      '<div class="placements-empty">No placed objects match that ' +
+      '<div class="placements-empty">No objects match that ' +
       (state.placementFilter ? "filter" : "search") + ".</div>";
     return;
   }
-  $("placementsList").innerHTML = shown.map(function(i){
+  $("placementsList").innerHTML = shown.map(function(row){
+    if(row.kind === "snack"){
+      var snack = data.snacks.snacks[row.index];
+      var snackMeta = (data.snacks.modelLabel || "cookies_ref") +
+        " · (" + snack.position.map(function(v){
+          return v.toFixed(1);
+        }).join(", ") + ") · " + snack.groups.join(", ") +
+        " · Maya #" + snack.mayaIndex;
+      return '<button type="button" class="placement-btn' +
+        (state.selectedPlacementUid === "snack:" + snack.mayaIndex
+          ? " selected" : "") +
+        '" data-snack="' + row.index +
+        '" title="Focus camera on this Scooby Snack">' +
+        '<span class="pname">Scooby Snack</span>' +
+        '<span class="pmeta">' + esc(snackMeta) + "</span>" +
+        '<span class="collectible-badge" style="--badge:' +
+        COLLECTIBLE_TYPES.scooby_snack.color +
+        '">Scooby Snack</span></button>';
+    }
+    var i = row.index;
     var p = data.placements[i];
     var models = placementModelNames(p);
     var meta = (models.length ? models.join(", ") : "no model") +
@@ -3372,6 +3758,33 @@ function focusPlacement(p){
   draw3d();
 }
 
+/* Focus the camera on one Scooby Snack, turning Collectibles back
+   on so it is visible (Placements is irrelevant to snacks). */
+function focusSnack(snack){
+  if(!view3d || !view3d.scene) return;
+  state.selectedPlacementUid = "snack:" + snack.mayaIndex;
+  if(!state.collectibles3d){
+    state.collectibles3d = true;
+    update3dToggles();
+  }
+  var radius = 1;
+  if(snack.modelRec){
+    try{
+      if(!snack.modelRec._geom)
+        snack.modelRec._geom = decodeGeometryRecord(
+          snack.modelRec.classId, snack.modelRec.payload);
+      radius = Math.max(0.5, modelBounds(snack.modelRec._geom).radius);
+    }catch(err){ /* keep default radius */ }
+  }
+  var cam = view3d.camera, mo = view3d.motion;
+  cam.target = snack.position.slice();
+  cam.dist = clampDist3d(radius * 3.2);
+  mo.goalDist = cam.dist; mo.zoomNdc = null; mo.zoomAnchor = null;
+  mo.vel = [0,0,0]; mo.yawVel = 0; mo.pitchVel = 0;
+  updatePlacementsPanel();
+  draw3d();
+}
+
 /* ---------- scene building: batch meshes by texture ---------- */
 
 /* Smooth per-vertex normals from triangles, area-weighted (each face
@@ -3401,6 +3814,46 @@ function computeMeshNormals(pos, triangles, out, offset){
       out[offset+i] = 0; out[offset+i+1] = 1; out[offset+i+2] = 0;
     }
   }
+}
+
+/* Engine vertex-color rule (TevSetup_CM_Light vs TevSetup_ in the
+   A2M ELFs; VERTEXCOLORS findings). Class-24 static geometry takes
+   the unlit path: texture × vertexRGB (baked lighting), alpha
+   textureA × vertexA. Class-91 models take the lit path: vertex
+   color is an additive light/emissive term, NOT a tint —
+     mult = clamp(materialRGB/255 × params[1] × LIGHT
+                  + vertexRGB/255, 0, 1)
+     out  = texture × mult,  alpha = textureA × vertexA/255
+   so black vertex color on a snack box/gem/egg means "no glow"
+   (mult ≈ 0.65/0.80 grey), while bright vertex colors on cookies
+   (~160,142,102) and coins saturate toward white. LIGHT = 1.0 is
+   an assumed ambient+diffuse level: Planetarium does not decode
+   per-level lights yet, so this constant is the one free parameter
+   (tune against an in-game reference). Vertex-colors toggle OFF:
+   static = texture only, models = texture × material × params[1]
+   (alpha from texture alone in both cases). The Lighting toggle is
+   a separate viewer directional multiplied over this result for
+   form shading; off is the flat engine approximation. The fragment
+   shader mirrors this function exactly; keep them in sync. */
+var MODEL_LIGHT_LEVEL = 1.0;
+function vertexColorMultiplier(isModel, materialColor, params1,
+                               vertexColor, useVertexColors){
+  var mat = [materialColor[0]/255, materialColor[1]/255,
+             materialColor[2]/255];
+  var vc = [vertexColor[0]/255, vertexColor[1]/255, vertexColor[2]/255];
+  var base = mat.map(function(c){ return c * params1 * MODEL_LIGHT_LEVEL; });
+  var mult;
+  if(isModel){
+    mult = useVertexColors
+      ? base.map(function(b, i){
+          return Math.max(0, Math.min(1, b + vc[i]));
+        })
+      : base.map(function(b){ return Math.max(0, Math.min(1, b)); });
+  } else {
+    mult = useVertexColors ? vc : [1,1,1];
+  }
+  return {mult:mult,
+          alphaMult: useVertexColors ? vertexColor[3]/255 : 1};
 }
 
 /* Which scene groups draw / pick right now: collectible geometry
@@ -3433,10 +3886,18 @@ function buildScene3d(level, meshes, animatable){
     meshes:0, verts:0, tris:0, bound:0, missing:0,
     missingNames:[], formB:0, skipped:0,
     placementMeshes:0, placementVerts:0, placementTris:0,
-    collectibleMeshes:0, collectibleVerts:0, collectibleTris:0
+    collectibleMeshes:0, collectibleVerts:0, collectibleTris:0,
+    snackMeshes:0, shadowSkipped:0
   };
   var boundNames = new Set(), missingNames = new Set();
   meshes.forEach(function(m){
+    /* Shadow-volume meshes (pipeline_flags & 0x80000) are not
+       visible surfaces in-game; drawing them would show grey/black
+       blobs inside models and placed objects. */
+    if(m.isModel && (m.pipelineFlags & 0x80000)){
+      stats.shadowSkipped++;
+      return;
+    }
     if(m.triangles.length === 0){
       if(m.formB) stats.formB++; else stats.skipped++;
       return;
@@ -3466,6 +3927,7 @@ function buildScene3d(level, meshes, animatable){
     g.vertCount += m.vertexCount;
     g.triCount += m.triangles.length / 3;
     if(m.collectible){
+      if(m.snack) stats.snackMeshes++;
       stats.collectibleMeshes++; stats.collectibleVerts += m.vertexCount;
       stats.collectibleTris += m.triangles.length / 3;
     } else if(m.placement){
@@ -3491,6 +3953,7 @@ function buildScene3d(level, meshes, animatable){
     var uv = new Float32Array(g.vertCount*2);
     var col = new Uint8Array(g.vertCount*4);
     var mat = new Uint8Array(g.vertCount*4);
+    var shade = new Float32Array(g.vertCount*2);  /* isModel, params[1] */
     var idx = new Uint32Array(g.triCount*3);
     var vo = 0, io = 0, segments = animatable ? [] : null;
     g.meshes.forEach(function(m){
@@ -3527,6 +3990,8 @@ function buildScene3d(level, meshes, animatable){
         col[(vo+i)*4] = col[(vo+i)*4+1] = col[(vo+i)*4+2] = col[(vo+i)*4+3] = 255;
       }
       for(i=0;i<m.vertexCount;i++){
+        shade[(vo+i)*2] = m.isModel ? 1 : 0;
+        shade[(vo+i)*2+1] = (m.materialParams ? m.materialParams[1] : 0.8);
         mat[(vo+i)*4] = m.materialColor[0];
         mat[(vo+i)*4+1] = m.materialColor[1];
         mat[(vo+i)*4+2] = m.materialColor[2];
@@ -3568,6 +4033,7 @@ function buildScene3d(level, meshes, animatable){
     g.uvBuf = makeBuffer3d(gl.ARRAY_BUFFER, uv);
     g.colBuf = makeBuffer3d(gl.ARRAY_BUFFER, col);
     g.matBuf = makeBuffer3d(gl.ARRAY_BUFFER, mat);
+    g.shadeBuf = makeBuffer3d(gl.ARRAY_BUFFER, shade);
     g.idxBuf = makeBuffer3d(gl.ELEMENT_ARRAY_BUFFER, idx);
     g.indexCount = idx.length;
     g.indices = idx;              /* kept for lazy wireframe lines */
@@ -3613,7 +4079,8 @@ function disposeGroups3d(){
   if(!view3d || !view3d.scene) return;
   var gl = view3d.gl;
   view3d.scene.groups.forEach(function(g){
-    [g.posBuf, g.nrmBuf, g.uvBuf, g.colBuf, g.matBuf, g.idxBuf, g.lineBuf]
+    [g.posBuf, g.nrmBuf, g.uvBuf, g.colBuf, g.matBuf, g.shadeBuf,
+     g.idxBuf, g.lineBuf]
       .forEach(function(b){ if(b) gl.deleteBuffer(b); });
   });
   view3d.scene = null;
@@ -3631,10 +4098,11 @@ function init3d(canvas){
 
   var vs =
     "attribute vec3 aPos; attribute vec3 aNormal; attribute vec2 aUV;" +
-    "attribute vec4 aColor; attribute vec4 aMat;" +
+    "attribute vec4 aColor; attribute vec4 aMat; attribute vec2 aShade;" +
     "uniform mat4 uMVP; uniform mat4 uMV;" +
-    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat; varying vec3 vNormal;" +
-    "void main(){ vUV=aUV; vColor=aColor; vMat=aMat;" +
+    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat;" +
+    "varying vec2 vShade; varying vec3 vNormal;" +
+    "void main(){ vUV=aUV; vColor=aColor; vMat=aMat; vShade=aShade;" +
     " vNormal=mat3(uMV)*aNormal;" +
     " gl_Position=uMVP*vec4(aPos,1.0); }";
   /* Lighting: ambient + one directional, light fixed in view space so
@@ -3646,21 +4114,32 @@ function init3d(canvas){
   var fs =
     "precision mediump float;" +
     "uniform sampler2D uTex; uniform float uUseTex; uniform float uUseVC;" +
-    "uniform float uWire; uniform float uLighting;" +
-    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat; varying vec3 vNormal;" +
+    "uniform float uWire; uniform float uLighting; uniform float uLightLevel;" +
+    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat;" +
+    "varying vec2 vShade; varying vec3 vNormal;" +
     "void main(){" +
     " vec4 tex=texture2D(uTex,vUV);" +
     " if(uWire<0.5 && uUseTex>0.5 && tex.a<0.1) discard;" +
     " vec4 col=mix(vec4(1.0),tex,uUseTex*(1.0-uWire));" +
-    " col.rgb*=mix(vec3(1.0),vColor.rgb,uUseVC);" +
-    " col.rgb*=vMat.rgb;" +
+    /* Engine vertex colors (see vertexColorMultiplier): vShade.x
+       is isModel, vShade.y is material params[1]. Models add the
+       vertex color to material*params[1]*light; static geometry
+       multiplies by it. Alpha is textureA*vertexA when on. */ +
+    " vec3 base=vMat.rgb*vShade.y*uLightLevel;" +
+    " vec3 mult;" +
+    " if(vShade.x>0.5)" +
+    "  mult=(uUseVC>0.5)?clamp(base+vColor.rgb,0.0,1.0)" +
+    "                   :clamp(base,0.0,1.0);" +
+    " else" +
+    "  mult=(uUseVC>0.5)?vColor.rgb:vec3(1.0);" +
+    " col.rgb*=mult;" +
     " if(uLighting>0.5 && uWire<0.5){" +
     "  vec3 N=normalize(vNormal);" +
     "  if(!gl_FrontFacing) N=-N;" +
     "  vec3 L=normalize(vec3(0.5,0.8,0.6));" +
     "  col.rgb*=0.55+0.65*max(dot(N,L),0.0);" +
     " }" +
-    " col.a=(uWire>0.5)?1.0:col.a*vMat.a;" +
+    " col.a=(uWire>0.5)?1.0:col.a*((uUseVC>0.5)?vColor.a:1.0);" +
     " gl_FragColor=col; }";
   function shader(type, src){
     var s = gl.createShader(type);
@@ -3697,13 +4176,15 @@ function init3d(canvas){
       aUV: gl.getAttribLocation(prog, "aUV"),
       aColor: gl.getAttribLocation(prog, "aColor"),
       aMat: gl.getAttribLocation(prog, "aMat"),
+      aShade: gl.getAttribLocation(prog, "aShade"),
       uMVP: gl.getUniformLocation(prog, "uMVP"),
       uMV: gl.getUniformLocation(prog, "uMV"),
       uTex: gl.getUniformLocation(prog, "uTex"),
       uUseTex: gl.getUniformLocation(prog, "uUseTex"),
       uUseVC: gl.getUniformLocation(prog, "uUseVC"),
       uWire: gl.getUniformLocation(prog, "uWire"),
-      uLighting: gl.getUniformLocation(prog, "uLighting")
+      uLighting: gl.getUniformLocation(prog, "uLighting"),
+      uLightLevel: gl.getUniformLocation(prog, "uLightLevel")
     }
   };
   view3d.whiteTex = solidTexture3d([255,255,255,255]);
@@ -4373,6 +4854,7 @@ function draw3d(){
   gl.uniform1f(loc.uUseVC, state.vertexColors3d ? 1 : 0);
   gl.uniform1f(loc.uWire, state.wireframe3d ? 1 : 0);
   gl.uniform1f(loc.uLighting, state.lighting3d ? 1 : 0);
+  gl.uniform1f(loc.uLightLevel, MODEL_LIGHT_LEVEL);
   gl.activeTexture(gl.TEXTURE0);
 
   view3d.scene.groups.forEach(function(g){
@@ -4387,6 +4869,7 @@ function draw3d(){
     bindAttrib3d(loc.aUV, g.uvBuf, 2, gl.FLOAT, false);
     bindAttrib3d(loc.aColor, g.colBuf, 4, gl.UNSIGNED_BYTE, true);
     bindAttrib3d(loc.aMat, g.matBuf, 4, gl.UNSIGNED_BYTE, true);
+    bindAttrib3d(loc.aShade, g.shadeBuf, 2, gl.FLOAT, false);
     if(state.wireframe3d){
       if(!g.lineBuf){
         var lines = new Uint32Array(g.indexCount * 2), wpos = 0;
@@ -4562,6 +5045,25 @@ function placementRecordRows(rec){
       if(data && data.error)
         return "<dt>Placed objects</dt><dd>decode failed: " +
           esc(data.error) + "</dd>";
+    }
+    if(rec.classId === 69 &&
+       (rec.label || "").toLowerCase() === "apiglobalfunc"){
+      var snackLevel = state.levels.get(rec.level);
+      var snackData = snackLevel
+        ? resolveLevelPlacements(snackLevel) : null;
+      var snacks = snackData && snackData.snacks;
+      if(snacks && snacks.error)
+        return "<dt>Scooby Snacks</dt><dd>decode failed: " +
+          esc(snacks.error) + "</dd>";
+      if(snacks && snacks.total)
+        return "<dt>Scooby Snacks</dt><dd>" + fmtNum(snacks.total) +
+          " Maya transforms (" +
+          snacks.groups.map(function(g){
+            return esc(g.name) + " " + fmtNum(g.count);
+          }).join(", ") +
+          ") — rendered as level geometry in the 3D tab</dd>";
+      return "<dt>Scooby Snacks</dt><dd>none in this level " +
+        "(no Cookies groups)</dd>";
     }
     if(rec.classId === 94 || rec.classId === 95){
       var preset = parseMagicPresetRecord(rec.payload, rec.version);
