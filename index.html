@@ -498,46 +498,13 @@
     <p class="scope-line" id="scopeLine"></p>
     <div id="content"></div>
     <div class="milestone">
-      <b>3D geometry is decoded.</b> The <b>3D</b> tab renders the level's static
-      geometry (<span style="font-family:var(--mono);font-size:12.5px">STATIC_3D_OBJECT_INST</span>)
-      textured from its <span style="font-family:var(--mono);font-size:12.5px">.htd</span> dictionary,
-      or any <span style="font-family:var(--mono);font-size:12.5px">EF_3DOBJ_RES</span> model.
-      Pick a model and its skeletal animations
-      (<span style="font-family:var(--mono);font-size:12.5px">EF_HANIM_RES</span>) play with
-      play/pause, scrubbing, loop, and speed controls — the <b>Animations</b> toggle
-      switches back to bind pose. The <b>Lighting</b> toggle shades surfaces with a viewer
-      light (turn it off for the flat, unlit look). Fly around with <b>WASD</b> / <b>Q</b><b>E</b>
-      (Shift = fast, Alt = slow), double-click a point to focus it, and press <b>F</b> to frame
-      everything again — the <b>? Controls</b> button in the 3D view lists the rest.
-      Placed objects are decoded too: in the static level view, enemies, props and
-      pickups from <span style="font-family:var(--mono);font-size:12.5px">DT_DYN_PROP_CONTAINER</span>
-      render where the game places them (the <b>Placements</b> toggle
-      hides them), and the <b>Placed objects</b> list below the view searches them
-      by script/model and click-focuses the camera. Collectibles in both games
-      (Scooby Snacks, snack boxes, mubber, costume coins, crystal gems, eggs, …) render as
-      part of the level geometry where the game places them — the
-      <b>Collectibles</b> toggle hides them (they stay visible even with
-      <b>Placements</b> off), and the list's chips filter by collectible type;
-      template placements that scripts spawn from at runtime are labelled
-      <b>template</b> and are not rendered. Scooby Snacks are not placed
-      objects at all: their positions are Maya transforms baked into the
-      <span style="font-family:var(--mono);font-size:12.5px">apiglobalfunc</span>
-      script (the <span style="font-family:var(--mono);font-size:12.5px">Cookies</span>
-      groups), decoded and rendered with the snack model where the game
-      puts them. <b>Level animations</b> (on by default in the static level
-      view) plays the level like you're standing in it: animated textures
-      (waterfalls, caustics, checkpoint TVs), scrolling/rotating UVs
-      (conveyors, water, fog), placed objects looping their idle animation,
-      and Scooby Snacks spinning and bobbing — turn it off for bind pose
-      and original textures. Which idle a placed object plays is chosen by
-      name (<span style="font-family:var(--mono);font-size:12.5px">*_stand</span>,
-      <span style="font-family:var(--mono);font-size:12.5px">*_idle</span>,
-      <span style="font-family:var(--mono);font-size:12.5px">*_float</span>…)
-      since the game picks it in script logic; particle emitters aren't
-      decoded yet, so those stay still. <b>Vertex colors</b> follows the engine: baked lighting on
-      static geometry, an additive glow term on models — so a collectible
-      with black vertex colors is lit by its material, not rendered black. A model's animation list comes
-      from its placed-object descriptors when it is placed in the level.
+      <b>3D geometry is decoded.</b> The <b>3D</b> tab renders the static
+      level or any model, with its skeletal animations and engine vertex
+      colors. Placed objects, collectibles, and Scooby Snacks render where
+      the game puts them; template collectibles aren't rendered.
+      <b>Level animations</b> plays animated textures, scrolling UVs, idle
+      placed objects, and spinning snacks — particles aren't decoded yet,
+      and idle picks are by name.
     </div>
   </main>
 </div>
@@ -4466,98 +4433,65 @@ function render3d(){
     fmtNum(s.meshes) + " meshes · " + fmtNum(s.verts) + " vertices · " +
     fmtNum(s.tris) + " triangles · textures " + fmtNum(s.bound) +
     " bound / " + fmtNum(s.missing) + " missing";
-  var notes = ["Drag to orbit · scroll to zoom to cursor · right/middle/shift-drag to pan · " +
-    "WASD/QE or arrows to fly (Shift fast, Alt slow) · double-click to focus a point · " +
-    "F frames all · Space plays/pauses animation. Full list under ? Controls."];
+  var notes = [];
   if(s.missingNames.length)
-    notes.push('<span class="warn">Missing texture' +
-      (s.missingNames.length === 1 ? "" : "s") + " (shown as magenta checker): " +
-      esc(s.missingNames.join(", ")) + "</span>");
+    notes.push('<span class="warn">Missing textures (magenta checker): ' +
+      esc(s.missingNames.join(", ")) + ".</span>");
   if(s.formB)
-    notes.push(fmtNum(s.formB) + " skinned mesh" + (s.formB === 1 ? "" : "es") +
-      " use the undecoded form-B layout and have no triangles yet — skipped.");
+    notes.push(fmtNum(s.formB) + " form-B skinned mesh" +
+      (s.formB === 1 ? "" : "es") + " skipped (undecoded).");
   if(s.skipped)
-    notes.push(fmtNum(s.skipped) + " mesh" + (s.skipped === 1 ? "" : "es") +
-      " with no triangles skipped.");
+    notes.push(fmtNum(s.skipped) + " empty mesh" +
+      (s.skipped === 1 ? "" : "es") + " skipped.");
   if(s.shadowSkipped)
     notes.push(fmtNum(s.shadowSkipped) + " shadow-volume mesh" +
-      (s.shadowSkipped === 1 ? "" : "es") +
-      " hidden (not visible surfaces in-game).");
+      (s.shadowSkipped === 1 ? "" : "es") + " hidden.");
   if(state.animUnmatched)
     notes.push(fmtNum(state.animUnmatched) + " animation" +
       (state.animUnmatched === 1 ? "" : "s") +
-      " in this level belong to models that aren't in this level — not listed.");
+      " belong to models not in this level.");
   if(!state.modelRec && levelAnimPlan){
     var la = levelAnimPlan.stats;
     if(levelAnimPlan.hasAny){
-      notes.push("Level animations: " +
-        fmtNum(la.texAnims) + " texture anim" +
-        (la.texAnims === 1 ? "" : "s") + ", " +
-        fmtNum(la.uvAnims) + " UV anim" +
-        (la.uvAnims === 1 ? "" : "s") + ", " +
-        fmtNum(la.idleModels) + " idle model" +
-        (la.idleModels === 1 ? "" : "s") +
-        (la.snacks
-          ? ", " + fmtNum(la.snacks) + " spinning Scooby Snack" +
-            (la.snacks === 1 ? "" : "s")
-          : "") +
-        " — all looping on one clock like in-game when the " +
-        "Level animations toggle is on; off is bind pose and " +
-        "original textures. Particle emitters aren't decoded " +
-        "yet, so those stay still.");
+      notes.push("Level animations: " + fmtNum(la.texAnims) +
+        " texture · " + fmtNum(la.uvAnims) + " UV · " +
+        fmtNum(la.idleModels) + " idle" +
+        (la.snacks ? " · " + fmtNum(la.snacks) + " snacks" : "") +
+        ".");
     } else {
-      notes.push("No level animations decoded in this level " +
-        "(no texture/UV anims, idle models, or Scooby Snacks).");
+      notes.push("No level animations in this level.");
     }
     if(s.levelAnimMissingFrames)
       notes.push('<span class="warn">' +
         fmtNum(s.levelAnimMissingFrames) +
-        " animated-texture frame(s) are missing from the loaded " +
-        "texture dictionaries — those materials keep their original " +
-        "texture.</span>");
+        " animated-texture frame(s) missing — original texture " +
+        "kept.</span>");
   }
   if(!state.modelRec){
     if(placementsData.error)
       notes.push('<span class="warn">Placements could not be decoded: ' +
         esc(placementsData.error) + "</span>");
     else if(!placementsData.containers)
-      notes.push("No DT_DYN_PROP_CONTAINER record in this level — " +
-        "no placed objects to show.");
+      notes.push("No placed objects in this level.");
     else if(placementsData.stats.glos){
-      notes.push("Placed models (enemies, props) render at " +
-        "their decoded position/orientation (" +
-        fmtNum(s.placementMeshes) + " meshes, " +
-        fmtNum(s.placementTris) + " triangles); " +
-        fmtNum(placementsData.stats.withoutModel) +
-        " placed object" +
-        (placementsData.stats.withoutModel === 1 ? " has" : "s have") +
-        " no model (managers, sound, spawn points) and " +
-        (placementsData.stats.withoutModel === 1 ? "is" : "are") +
-        " listed below but not rendered.");
+      var placedNote = "Placed: " + fmtNum(s.placementMeshes) +
+        " meshes · " + fmtNum(s.placementTris) + " triangles · " +
+        fmtNum(placementsData.stats.withoutModel) + " no model";
       if(placed && placed.modelsSkipped)
-        notes.push(fmtNum(placed.modelsSkipped) + " placed model" +
-          (placed.modelsSkipped === 1 ? "" : "s") +
-          " could not be rendered (missing or undecodable model record).");
+        placedNote += " · " + fmtNum(placed.modelsSkipped) +
+          " unrenderable";
+      notes.push(placedNote + ".");
       var coll = placementsData.collectibles;
       if(coll.total){
         var byType = coll.byType.map(function(t){
-          return esc(t.label.toLowerCase()) + " " + fmtNum(t.total) +
-            (t.template ? " (" + fmtNum(t.template) + " template)" : "");
+          return esc(t.label.toLowerCase()) + " " + fmtNum(t.total);
         }).join(", ");
-        notes.push("Collectibles: " + fmtNum(coll.total) + " in this level (" +
-          byType + "). The " + fmtNum(coll.rendered) +
-          " at real positions render as part of the level geometry (" +
-          fmtNum(s.collectibleMeshes) + " meshes, " +
-          fmtNum(s.collectibleTris) + " triangles)" +
+        notes.push("Collectibles: " + fmtNum(coll.total) + " (" + byType +
+          "), " + fmtNum(coll.rendered) + " rendered" +
           (coll.template
-            ? "; the " + fmtNum(coll.template) +
-              " template placement" + (coll.template === 1 ? "" : "s") +
-              " (origin / template row) are spawned from by scripts at " +
-              "runtime, so they are not rendered"
-            : "") +
-          ". Collectibles stay visible even with Placements off — the " +
-          "Collectibles toggle hides them, and the chips below filter " +
-          "the list by type.");
+            ? ", " + fmtNum(coll.template) + " template" +
+              (coll.template === 1 ? "" : "s") + " not rendered"
+            : "") + ".");
       } else {
         notes.push("No collectibles in this level.");
       }
@@ -4569,23 +4503,15 @@ function render3d(){
         var groupText = snacks.groups.map(function(g){
           return esc(g.name) + " " + fmtNum(g.count);
         }).join(", ");
-        notes.push("Scooby Snacks: " + fmtNum(snacks.total) +
-          " in this level (" + groupText + "), decoded from the " +
-          "apiglobalfunc Maya transforms and rendered as level " +
-          "geometry" +
-          (snacks.modelLabel
-            ? " with the " + esc(snacks.modelLabel) + " model"
-            : "") +
-          " (" + fmtNum(placed ? placed.snackInstances : 0) +
-          " instances, " + fmtNum(s.snackMeshes) + " meshes). " +
-          "Hubs and W0L1 swap snack sets by game state in-game; " +
-          "all sets are shown here. The chips below filter the " +
-          "list to Scooby Snacks; click one to fly to it.");
+        var snackInstances = placed ? placed.snackInstances : 0;
+        notes.push("Scooby Snacks: " + fmtNum(snacks.total) + " (" +
+          groupText + ")" +
+          (snackInstances !== snacks.total
+            ? ", " + fmtNum(snackInstances) + " rendered" : "") + ".");
         if(placed && placed.snackModelsSkipped)
           notes.push('<span class="warn">' +
             fmtNum(placed.snackModelsSkipped) +
-            " Scooby Snack(s) could not be rendered (no cookies_ref " +
-            "model record in this level).</span>");
+            " Scooby Snack(s) could not be rendered.</span>");
       }
     }
   }
