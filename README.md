@@ -3,7 +3,6 @@
 Let's you view levels, animations and textures for **Scooby-Doo! Unmasked** and **Scaler**.
 
 **Live page:** https://deathmaster001.github.io/Planetarium/
-**GitHub page:** https://github.com/DeathMaster001/Planetarium
 
 ## How it works
 
