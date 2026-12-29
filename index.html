@@ -4435,51 +4435,119 @@ function finishInit3d(canvas){
    missing aMat/aShade/etc. is rejected here, where the next
    context attempt (webgl1 vs webgl2) may compile it cleanly. */
 function buildGlProgram(gl){
-  var vs =
-    "attribute vec3 aPos; attribute vec3 aNormal; attribute vec2 aUV;" +
-    "attribute vec4 aColor; attribute vec4 aMat; attribute vec2 aShade;" +
-    "uniform mat4 uMVP; uniform mat4 uMV;" +
-    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat;" +
-    "varying vec2 vShade; varying vec3 vNormal;" +
-    "void main(){ vUV=aUV; vColor=aColor; vMat=aMat; vShade=aShade;" +
-    " vNormal=mat3(uMV)*aNormal;" +
-    " gl_Position=uMVP*vec4(aPos,1.0); }";
+  /* Shader sources are deliberately maximally plain GLSL ES 1.0:
+     real newlines (one statement per line), every variable
+     initialized at declaration, if/else assignments only — NO
+     ternary expressions and NO mix(). The previous one-line
+     fragment shader, which selected a vec3 with ternaries over
+     clamp() and built the base color with mix(), failed to
+     compile on Chrome/ANGLE (Windows) with
+       ERROR: 0:1: 'NaN' : undeclared identifier
+       ERROR: 0:1: 'vec3' : syntax error
+     on every context attempt even though context creation itself
+     succeeded — the translator choked on that construction and
+     emitted a bogus NaN. Do not reintroduce ternaries/mix() here;
+     keep the color math identical to vertexColorMultiplier. */
+  var vs = [
+    "attribute vec3 aPos;",
+    "attribute vec3 aNormal;",
+    "attribute vec2 aUV;",
+    "attribute vec4 aColor;",
+    "attribute vec4 aMat;",
+    "attribute vec2 aShade;",
+    "uniform mat4 uMVP;",
+    "uniform mat4 uMV;",
+    "varying vec2 vUV;",
+    "varying vec4 vColor;",
+    "varying vec4 vMat;",
+    "varying vec2 vShade;",
+    "varying vec3 vNormal;",
+    "void main() {",
+    "  vUV = aUV;",
+    "  vColor = aColor;",
+    "  vMat = aMat;",
+    "  vShade = aShade;",
+    "  vNormal = mat3(uMV) * aNormal;",
+    "  gl_Position = uMVP * vec4(aPos, 1.0);",
+    "}"
+  ].join("\n");
   /* Lighting: ambient + one directional, light fixed in view space so
      orbiting reveals form. Rendering is double-sided and triangle
      winding vs. the original culling is unverified, so the normal is
      flipped toward the viewer on backfaces (gl_FrontFacing) — neither
      side shades black. Wireframe skips lighting so lines stay readable.
-     Lighting off (uLighting=0) is exactly the flat unlit look. */
-  var fs =
-    "precision mediump float;" +
-    "uniform sampler2D uTex; uniform float uUseTex; uniform float uUseVC;" +
-    "uniform float uWire; uniform float uLighting; uniform float uLightLevel;" +
-    "varying vec2 vUV; varying vec4 vColor; varying vec4 vMat;" +
-    "varying vec2 vShade; varying vec3 vNormal;" +
-    "void main(){" +
-    " vec4 tex=texture2D(uTex,vUV);" +
-    " if(uWire<0.5 && uUseTex>0.5 && tex.a<0.1) discard;" +
-    " vec4 col=mix(vec4(1.0),tex,uUseTex*(1.0-uWire));" +
-    /* Engine vertex colors (see vertexColorMultiplier): vShade.x
-       is isModel, vShade.y is material params[1]. Models add the
-       vertex color to material*params[1]*light; static geometry
-       multiplies by it. Alpha is textureA*vertexA when on. */ +
-    " vec3 base=vMat.rgb*vShade.y*uLightLevel;" +
-    " vec3 mult;" +
-    " if(vShade.x>0.5)" +
-    "  mult=(uUseVC>0.5)?clamp(base+vColor.rgb,0.0,1.0)" +
-    "                   :clamp(base,0.0,1.0);" +
-    " else" +
-    "  mult=(uUseVC>0.5)?vColor.rgb:vec3(1.0);" +
-    " col.rgb*=mult;" +
-    " if(uLighting>0.5 && uWire<0.5){" +
-    "  vec3 N=normalize(vNormal);" +
-    "  if(!gl_FrontFacing) N=-N;" +
-    "  vec3 L=normalize(vec3(0.5,0.8,0.6));" +
-    "  col.rgb*=0.55+0.65*max(dot(N,L),0.0);" +
-    " }" +
-    " col.a=(uWire>0.5)?1.0:col.a*((uUseVC>0.5)?vColor.a:1.0);" +
-    " gl_FragColor=col; }";
+     Lighting off (uLighting=0) is exactly the flat unlit look.
+     Engine vertex colors (see vertexColorMultiplier): vShade.x is
+     isModel, vShade.y is material params[1]. Models add the vertex
+     color to material*params[1]*light; static geometry multiplies
+     by it. Alpha is textureA*vertexA when vertex colors are on. */
+  var fs = [
+    "precision mediump float;",
+    "uniform sampler2D uTex;",
+    "uniform float uUseTex;",
+    "uniform float uUseVC;",
+    "uniform float uWire;",
+    "uniform float uLighting;",
+    "uniform float uLightLevel;",
+    "varying vec2 vUV;",
+    "varying vec4 vColor;",
+    "varying vec4 vMat;",
+    "varying vec2 vShade;",
+    "varying vec3 vNormal;",
+    "void main() {",
+    "  vec4 tex = texture2D(uTex, vUV);",
+    "  if (uWire < 0.5) {",
+    "    if (uUseTex > 0.5) {",
+    "      if (tex.a < 0.1) {",
+    "        discard;",
+    "      }",
+    "    }",
+    "  }",
+    "  vec4 col = vec4(1.0, 1.0, 1.0, 1.0);",
+    "  if (uWire < 0.5) {",
+    "    if (uUseTex > 0.5) {",
+    "      col = tex;",
+    "    }",
+    "  }",
+    "  vec3 base = vMat.rgb * vShade.y;",
+    "  base = base * uLightLevel;",
+    "  vec3 mult = vec3(1.0, 1.0, 1.0);",
+    "  if (vShade.x > 0.5) {",
+    "    if (uUseVC > 0.5) {",
+    "      mult = clamp(base + vColor.rgb, 0.0, 1.0);",
+    "    } else {",
+    "      mult = clamp(base, 0.0, 1.0);",
+    "    }",
+    "  } else {",
+    "    if (uUseVC > 0.5) {",
+    "      mult = vColor.rgb;",
+    "    } else {",
+    "      mult = vec3(1.0, 1.0, 1.0);",
+    "    }",
+    "  }",
+    "  col.rgb = col.rgb * mult;",
+    "  if (uLighting > 0.5) {",
+    "    if (uWire < 0.5) {",
+    "      vec3 N = normalize(vNormal);",
+    "      if (gl_FrontFacing == false) {",
+    "        N = -N;",
+    "      }",
+    "      vec3 L = normalize(vec3(0.5, 0.8, 0.6));",
+    "      float diffuse = max(dot(N, L), 0.0);",
+    "      float lightScale = 0.55 + 0.65 * diffuse;",
+    "      col.rgb = col.rgb * lightScale;",
+    "    }",
+    "  }",
+    "  if (uWire > 0.5) {",
+    "    col.a = 1.0;",
+    "  } else {",
+    "    if (uUseVC > 0.5) {",
+    "      col.a = col.a * vColor.a;",
+    "    }",
+    "  }",
+    "  gl_FragColor = col;",
+    "}"
+  ].join("\n");
   function shader(type, src, label){
     var sh = gl.createShader(type);
     if(!sh) throw new Error(label + " shader: createShader returned null");
