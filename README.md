@@ -1,7 +1,7 @@
 # Planetarium
-The tool (whose namesake is one of the levels in Scooby-Doo! Unmasked)
+Level editor for games made by A2M in the 2000's
 
-Based on the same name for boss stage in Unmasked.Level editor for games made by A2M in the 2000's
+The tool (whose namesake is one of the levels in Scooby-Doo! Unmasked)
 
 What games this supports is to be determined but it likely will be the following:
 
