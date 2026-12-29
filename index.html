@@ -362,6 +362,32 @@
     margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
   .placements-empty{color:var(--dim); font-size:13px; padding:10px 2px}
+  .collectible-chips{display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px}
+  .collectible-chip{
+    min-height:34px; padding:5px 11px; border-radius:999px;
+    border:1px solid var(--line-soft); background:var(--panel);
+    color:var(--dim); font-size:12.5px; font-weight:600;
+    display:inline-flex; align-items:center; gap:7px;
+  }
+  .collectible-chip:hover{border-color:var(--accent-dim); color:var(--text)}
+  .collectible-chip.active{border-color:var(--accent); color:var(--accent)}
+  .collectible-chip .chip-dot{
+    flex:none; width:9px; height:9px; transform:rotate(45deg);
+    background:var(--chip,#ffb454);
+  }
+  .collectible-chip .chip-count{font-family:var(--mono); font-weight:500; color:var(--faint)}
+  .collectible-chip.active .chip-count{color:var(--accent)}
+  .collectible-badge{
+    display:inline-flex; align-items:center; gap:6px; margin-top:5px;
+    padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:650;
+    color:var(--badge,#ffb454);
+    border:1px solid var(--badge,#ffb454);
+  }
+  .collectible-badge::before{
+    content:""; flex:none; width:7px; height:7px; transform:rotate(45deg);
+    background:var(--badge,#ffb454);
+  }
+  .placement-btn.template .pname{color:var(--dim)}
   .toggle-btn:disabled, .anim-bar button:disabled,
   .anim-bar select:disabled, .anim-bar input:disabled{
     opacity:.45; cursor:not-allowed;
@@ -434,6 +460,8 @@
       <button class="toggle-btn" id="lightToggle" type="button" aria-pressed="true" hidden>Lighting</button>
       <button class="toggle-btn" id="placementsToggle" type="button" aria-pressed="true" hidden
         title="Show placed objects (enemies, props, pickups) decoded from DT_DYN_PROP_CONTAINER in the static level view">Placements</button>
+      <button class="toggle-btn" id="collectiblesToggle" type="button" aria-pressed="true" hidden
+        title="Highlight collectible placements with a diamond marker that shows through walls (static level view only; markers stay visible even with Placements off)">Collectibles</button>
       <button class="toggle-btn" id="animToggle" type="button" aria-pressed="true" hidden>Animations</button>
       <button class="btn" id="frameBtn" type="button" hidden>Frame all</button>
       <input class="search" id="search" type="search" placeholder="Search…" aria-label="Search">
@@ -473,7 +501,12 @@
       pickups from <span style="font-family:var(--mono);font-size:12.5px">DT_DYN_PROP_CONTAINER</span>
       render in bind pose where the game places them (the <b>Placements</b> toggle
       hides them), and the <b>Placed objects</b> list below the view searches them
-      by script/model and click-focuses the camera. A model's animation list comes
+      by script/model and click-focuses the camera. Collectibles in both games
+      (snack boxes, mubber, costume coins, crystal gems, eggs, …) get a diamond
+      marker that shows through walls — the <b>Collectibles</b> toggle hides the
+      markers, and the list's chips filter by collectible type; template
+      placements that scripts spawn from at runtime are labelled
+      <b>template</b> and get no marker. A model's animation list comes
       from its placed-object descriptors when it is placed in the level.
     </div>
   </main>
@@ -1617,6 +1650,7 @@ function resolveLevelPlacements(level){
   if(level._placements) return level._placements;
   var result = {
     placements: [], error: null, containers: 0,
+    collectibles: {total:0, marked:0, template:0, byType:[]},
     stats: {glos:0, descriptors:0, placedModels:0, withModel:0,
             withoutModel:0, originWithoutModel:0, scriptResolved:0,
             unresolvedModels:0}
@@ -1687,8 +1721,10 @@ function resolveLevelPlacements(level){
         models.forEach(function(m){ if(!m.rec) s.unresolvedModels++; });
       });
     });
+    annotateCollectibles(result);
   }catch(err){
     result.placements = [];
+    result.collectibles = {total:0, marked:0, template:0, byType:[]};
     result.error = err.message;
   }
   level._placements = result;
@@ -1706,6 +1742,93 @@ function placementDisplayName(p){
   var names = placementModelNames(p);
   if(names.length) return names[0];
   return "Object 0x" + (p.uid >>> 0).toString(16);
+}
+
+/* Collectibles, classified by placed-object script label (plus the
+   collectable* models, whose script is just "battery"). Verified
+   across all 42 levels: Unmasked snack_box 128, exploding_snack_box
+   16, mubber 115, sdmedalhealth 5, snackmachine 8, coin_costume_* 6,
+   collectable{sheild,mine,freeze,inertia,homing} models 1 each
+   (the game's own spelling);
+   Scaler crystalgem 50, egg 12, bones 1.
+   Many of these are templates the scripts clone/spawn from at
+   runtime, not pickups sitting in the level: every mubber is one of
+   a 6-variant template row (small/medium/big × a/b), sdmedalhealth
+   is always at the origin, and other templates sit on the x=z=0
+   axis or at the level's manager/template cluster point (a position
+   shared by many manager/api placements, sometimes offset from the
+   origin). Those are flagged template:true — listed and badged, but
+   given no highlight marker. Everything else is a real position. */
+var COLLECTIBLE_TYPES = {
+  snack_box:          {label:"Snack box",           color:"#ff9f43"},
+  exploding_snack_box:{label:"Exploding snack box", color:"#ff7a7a"},
+  mubber:             {label:"Mubber",              color:"#4fd8c4"},
+  sdmedalhealth:      {label:"SD medal (health)",   color:"#ff7aa8"},
+  snackmachine:       {label:"Snack machine",       color:"#c792ff"},
+  coin_costume:       {label:"Costume coin",        color:"#f5e663"},
+  crystalgem:         {label:"Crystal gem",         color:"#6ee7ff"},
+  egg:                {label:"Egg",                 color:"#f9e784"},
+  bones:              {label:"Bones",               color:"#e8edf6"}
+};
+var COLLECTIBLE_MODEL_COLOR = "#7ae0ff";
+
+function collectibleTypeForPlacement(p){
+  var script = (p.scriptLabel || "").toLowerCase();
+  if(COLLECTIBLE_TYPES[script])
+    return {key:script, label:COLLECTIBLE_TYPES[script].label,
+            color:COLLECTIBLE_TYPES[script].color};
+  if(script.indexOf("coin_costume_") === 0)
+    return {key:"coin_costume", label:COLLECTIBLE_TYPES.coin_costume.label,
+            color:COLLECTIBLE_TYPES.coin_costume.color};
+  var names = placementModelNames(p);
+  for(var i=0;i<names.length;i++){
+    var base = names[i].toLowerCase().replace(/\.[^.]*$/, "");
+    if(base.indexOf("collectable") === 0){
+      var key = base.replace(/_ref$/, "");
+      return {key:key, label:key, color:COLLECTIBLE_MODEL_COLOR};
+    }
+  }
+  return null;
+}
+
+/* Annotate each placement with .collectible ({key,label,color,
+   template} or null) and summarise per type on the result. Called
+   by resolveLevelPlacements once every placement is known, since
+   template detection needs the level-wide position sharing. */
+function annotateCollectibles(result){
+  var shared = new Map();
+  result.placements.forEach(function(p){
+    var k = p.position.map(function(v){ return v.toFixed(4); }).join(",");
+    shared.set(k, (shared.get(k) || 0) + 1);
+  });
+  var byType = new Map();
+  var summary = {total:0, marked:0, template:0, byType:[]};
+  result.placements.forEach(function(p){
+    var type = collectibleTypeForPlacement(p);
+    if(!type){ p.collectible = null; return; }
+    var k = p.position.map(function(v){ return v.toFixed(4); }).join(",");
+    var template = type.key === "mubber" ||
+      (Math.abs(p.position[0]) < 0.01 && Math.abs(p.position[2]) < 0.01) ||
+      (shared.get(k) || 0) >= 8;
+    p.collectible = {key:type.key, label:type.label, color:type.color,
+                     template:template};
+    summary.total++;
+    if(template) summary.template++; else summary.marked++;
+    if(!byType.has(type.key))
+      byType.set(type.key, {key:type.key, label:type.label,
+                            color:type.color, total:0, marked:0,
+                            template:0});
+    var entry = byType.get(type.key);
+    entry.total++;
+    if(template) entry.template++; else entry.marked++;
+  });
+  /* Marked (huntable) types first, template-only types last. */
+  summary.byType = Array.from(byType.values()).sort(function(a, b){
+    return b.marked - a.marked || b.total - a.total ||
+      a.label.localeCompare(b.label);
+  });
+  result.collectibles = summary;
+  return summary;
 }
 
 /* Model-local point -> world (see transform in the header). */
@@ -1893,7 +2016,9 @@ var state = {
   animUnmatched: 0,        /* level anims whose model isn't in the level */
   animSource: "",          /* "placements" (exact) | "owner" (path match) */
   placements3d: true,      /* placed objects in static level view */
+  collectibles3d: true,    /* collectible diamond markers (static view) */
   placementSearch: "",
+  placementFilter: "",     /* "" | "collectibles" | collectible type key */
   selectedPlacementUid: null
 };
 
@@ -2081,7 +2206,9 @@ function closeFolderFiles(){
   state.animUnmatched = 0;
   state.animSource = "";
   state.placements3d = true;
+  state.collectibles3d = true;
   state.placementSearch = "";
+  state.placementFilter = "";
   state.selectedPlacementUid = null;
   $("animSpeed").value = "1";
   $("animBar").hidden = true;
@@ -2277,6 +2404,7 @@ function renderContent(){
   $("vcToggle").hidden = !is3d;
   $("lightToggle").hidden = !is3d;
   $("placementsToggle").hidden = !is3d;
+  $("collectiblesToggle").hidden = !is3d;
   $("animToggle").hidden = !is3d;
   $("animBar").hidden = !is3d;
   $("frameBtn").hidden = !is3d;
@@ -2490,6 +2618,7 @@ function update3dToggles(){
   $("vcToggle").setAttribute("aria-pressed", state.vertexColors3d ? "true" : "false");
   $("lightToggle").setAttribute("aria-pressed", state.lighting3d ? "true" : "false");
   $("placementsToggle").setAttribute("aria-pressed", state.placements3d ? "true" : "false");
+  $("collectiblesToggle").setAttribute("aria-pressed", state.collectibles3d ? "true" : "false");
   $("animToggle").setAttribute("aria-pressed", state.animations3d ? "true" : "false");
   $("animLoopToggle").setAttribute("aria-pressed", state.animLoop ? "true" : "false");
 }
@@ -2507,6 +2636,9 @@ $("lightToggle").addEventListener("click", function(){
 });
 $("placementsToggle").addEventListener("click", function(){
   state.placements3d = !state.placements3d; update3dToggles(); draw3d();
+});
+$("collectiblesToggle").addEventListener("click", function(){
+  state.collectibles3d = !state.collectibles3d; update3dToggles(); draw3d();
 });
 $("frameBtn").addEventListener("click", function(){ frameAll3d(); });
 $("modelPicker").addEventListener("change", function(e){
@@ -2835,6 +2967,7 @@ function render3d(){
     destroy3d();
     setupAnimations(null);
     $("placementsToggle").disabled = true;
+    $("collectiblesToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>3D</b> — pick a level to render its geometry.";
     content.innerHTML = '<div class="no-results">Pick a level on the left to see it in 3D.</div>';
     return;
@@ -2864,6 +2997,7 @@ function render3d(){
     destroy3d();
     setupAnimations(null);
     $("placementsToggle").disabled = true;
+    $("collectiblesToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — no 3D geometry records loaded.";
     content.innerHTML = '<div class="no-results">This level has no STATIC_3D_OBJECT_INST or EF_3DOBJ_RES records — load its .ghr file to render it in 3D.</div>';
     return;
@@ -2878,6 +3012,7 @@ function render3d(){
     destroy3d();
     setupAnimations(null);
     $("placementsToggle").disabled = true;
+    $("collectiblesToggle").disabled = true;
     $("scopeLine").innerHTML = "<b>" + esc(level.name) + "</b> — geometry decode failed.";
     content.innerHTML = '<div class="no-results">Could not decode this geometry: ' +
       esc(err.message) + "</div>";
@@ -2913,6 +3048,8 @@ function render3d(){
         '<input class="search placements-search" id="placementsSearch" type="search" ' +
           'placeholder="Search script or model…" aria-label="Search placed objects">' +
         "</div>" +
+        '<div class="collectible-chips" id="collectibleChips" ' +
+          'role="group" aria-label="Filter placed objects by collectible type"></div>' +
         '<div class="placements-list" id="placementsList"></div>' +
       "</section>";
     if(!init3d($("glCanvas"))){
@@ -2931,6 +3068,7 @@ function render3d(){
   view3d.level = level;
   view3d.placementsData = placementsData;
   $("placementsToggle").disabled = !!state.modelRec;
+  $("collectiblesToggle").disabled = !!state.modelRec;
   var sceneMeshes = geom.meshes;
   var placed = null;
   if(!state.modelRec){
@@ -2952,7 +3090,13 @@ function render3d(){
         ? " · " + fmtNum(placementsData.stats.glos) + " placed object" +
           (placementsData.stats.glos === 1 ? "" : "s") + " · " +
           fmtNum(placementsData.stats.placedModels) + " placed model" +
-          (placementsData.stats.placedModels === 1 ? "" : "s")
+          (placementsData.stats.placedModels === 1 ? "" : "s") +
+          (placementsData.collectibles.total
+            ? " · " + fmtNum(placementsData.collectibles.total) +
+              " collectible" +
+              (placementsData.collectibles.total === 1 ? "" : "s") +
+              " (" + fmtNum(placementsData.collectibles.marked) + " marked)"
+            : "")
         : "");
   $("scopeLine").innerHTML =
     "<b>" + esc(level.name) + "</b> — " + what + " · " +
@@ -2997,6 +3141,27 @@ function render3d(){
         notes.push(fmtNum(placed.modelsSkipped) + " placed model" +
           (placed.modelsSkipped === 1 ? "" : "s") +
           " could not be rendered (missing or undecodable model record).");
+      var coll = placementsData.collectibles;
+      if(coll.total){
+        var byType = coll.byType.map(function(t){
+          return esc(t.label.toLowerCase()) + " " + fmtNum(t.total) +
+            (t.template ? " (" + fmtNum(t.template) + " template)" : "");
+        }).join(", ");
+        notes.push("Collectibles: " + fmtNum(coll.total) + " in this level (" +
+          byType + "). Diamond markers show through walls above the " +
+          fmtNum(coll.marked) + " at real positions" +
+          (coll.template
+            ? "; the " + fmtNum(coll.template) +
+              " template placement" + (coll.template === 1 ? "" : "s") +
+              " (origin / template row) are spawned from by scripts at " +
+              "runtime, so they get no marker"
+            : "") +
+          ". Markers stay visible even with Placements off — the " +
+          "Collectibles toggle hides them, and the chips below filter " +
+          "the list by type.");
+      } else {
+        notes.push("No collectible placements in this level.");
+      }
     }
   }
   $("view3dNote").innerHTML = notes.join(" ");
@@ -3013,6 +3178,19 @@ function attachPlacementsPanel(){
   if(!search || !list) return;
   search.addEventListener("input", function(e){
     state.placementSearch = e.target.value;
+    updatePlacementsPanel();
+  });
+  var chips = $("collectibleChips");
+  if(chips) chips.addEventListener("click", function(e){
+    var btn = e.target;
+    while(btn && !(btn.getAttribute &&
+                   btn.getAttribute("data-placement-filter") !== null))
+      btn = btn.parentNode;
+    if(!btn) return;
+    var filter = btn.getAttribute("data-placement-filter");
+    /* Clicking the active chip again clears back to all objects. */
+    state.placementFilter =
+      state.placementFilter === filter ? "" : filter;
     updatePlacementsPanel();
   });
   list.addEventListener("click", function(e){
@@ -3038,11 +3216,68 @@ function updatePlacementsPanel(){
   var search = $("placementsSearch");
   if(search && search.value !== state.placementSearch)
     search.value = state.placementSearch;
+  /* Filter chips: all objects, collectibles only, then one per
+     collectible type in this level with its count (the coloured
+     diamond matches the 3D marker / row badge). A filter naming a
+     type this level doesn't have falls back to all objects. */
+  var coll = data.collectibles ||
+    {total:0, marked:0, template:0, byType:[]};
+  if(state.placementFilter && state.placementFilter !== "collectibles" &&
+     !coll.byType.some(function(t){
+       return t.key === state.placementFilter;
+     }))
+    state.placementFilter = "";
+  var chips = $("collectibleChips");
+  if(chips){
+    var chip = function(filter, label, count, color, title){
+      return '<button type="button" class="collectible-chip' +
+        (state.placementFilter === filter ? " active" : "") +
+        '" data-placement-filter="' + esc(filter) + '"' +
+        ' aria-pressed="' +
+        (state.placementFilter === filter ? "true" : "false") + '"' +
+        (title ? ' title="' + esc(title) + '"' : "") + ">" +
+        (color ? '<span class="chip-dot" style="--chip:' + color +
+                 '"></span>' : "") +
+        esc(label) + ' <span class="chip-count">' + esc(count) +
+        "</span></button>";
+    };
+    var chipsHtml = chip("", "All objects", fmtNum(data.stats.glos), null,
+                         "Show every placed object");
+    if(coll.total){
+      chipsHtml += chip("collectibles", "Collectibles",
+        fmtNum(coll.total) + " · " + fmtNum(coll.marked) + " marked",
+        "#ffb454",
+        "Collectibles only — marked ones have a diamond marker in 3D");
+      coll.byType.forEach(function(t){
+        chipsHtml += chip(t.key, t.label,
+          fmtNum(t.total) +
+            (t.template ? " · " + fmtNum(t.template) + " template" : ""),
+          t.color,
+          t.label + ": " + fmtNum(t.marked) + " at real positions" +
+            (t.template
+              ? ", " + fmtNum(t.template) +
+                " template (spawned by scripts, no marker)"
+              : ""));
+      });
+    }
+    chips.innerHTML = chipsHtml;
+  }
   var q = state.placementSearch.trim().toLowerCase();
   var matches = [];
   data.placements.forEach(function(p, i){
+    if(state.placementFilter === "collectibles" && !p.collectible)
+      return;
+    if(state.placementFilter &&
+       state.placementFilter !== "collectibles" &&
+       (!p.collectible || p.collectible.key !== state.placementFilter))
+      return;
     if(q){
       var hay = (p.scriptLabel + " " + placementModelNames(p).join(" ") +
+        (p.collectible
+          ? " collectible " + p.collectible.key + " " +
+            p.collectible.label +
+            (p.collectible.template ? " template" : "")
+          : "") +
         " 0x" + (p.uid >>> 0).toString(16)).toLowerCase();
       if(hay.indexOf(q) < 0) return;
     }
@@ -3066,7 +3301,8 @@ function updatePlacementsPanel(){
       ? " · showing first " + PLACEMENT_LIST_CAP : "");
   if(!shown.length){
     $("placementsList").innerHTML =
-      '<div class="placements-empty">No placed objects match that search.</div>';
+      '<div class="placements-empty">No placed objects match that ' +
+      (state.placementFilter ? "filter" : "search") + ".</div>";
     return;
   }
   $("placementsList").innerHTML = shown.map(function(i){
@@ -3075,22 +3311,34 @@ function updatePlacementsPanel(){
     var meta = (models.length ? models.join(", ") : "no model") +
       " · (" + p.position.map(function(v){ return v.toFixed(1); }).join(", ") +
       ") · 0x" + (p.uid >>> 0).toString(16);
+    var badge = p.collectible
+      ? '<span class="collectible-badge" style="--badge:' +
+        p.collectible.color + '">' + esc(p.collectible.label) +
+        (p.collectible.template ? " · template" : "") + "</span>"
+      : "";
     return '<button type="button" class="placement-btn' +
       (state.selectedPlacementUid === p.uid ? " selected" : "") +
+      (p.collectible && p.collectible.template ? " template" : "") +
       '" data-placement="' + i + '" title="Focus camera on ' +
-      esc(placementDisplayName(p)) + '">' +
+      esc(placementDisplayName(p)) +
+      (p.collectible && p.collectible.template
+        ? " (template — spawned by scripts at runtime)" : "") + '">' +
       '<span class="pname">' + esc(placementDisplayName(p)) + "</span>" +
-      '<span class="pmeta">' + esc(meta) + "</span></button>";
+      '<span class="pmeta">' + esc(meta) + "</span>" + badge + "</button>";
   }).join("");
 }
 
 /* Focus the camera on a placed object (keeping the current orbit
-   angles), turning placements back on so the object is visible. */
+   angles), turning placements (and, for a marked collectible, the
+   markers) back on so the object is visible. */
 function focusPlacement(p){
   if(!view3d || !view3d.scene) return;
   state.selectedPlacementUid = p.uid;
-  if(!state.placements3d){
+  if(!state.placements3d ||
+     (p.collectible && !p.collectible.template && !state.collectibles3d)){
     state.placements3d = true;
+    if(p.collectible && !p.collectible.template)
+      state.collectibles3d = true;
     update3dToggles();
   }
   var focus = placementFocus(p);
@@ -3424,6 +3672,10 @@ function init3d(canvas){
   };
   view3d.whiteTex = solidTexture3d([255,255,255,255]);
   view3d.checkerTex = checkerTexture3d();
+  view3d.markerBufs = {
+    pos: gl.createBuffer(), nrm: gl.createBuffer(), uv: gl.createBuffer(),
+    col: gl.createBuffer(), mat: gl.createBuffer()
+  };
   attachCamera3d(canvas);
   if(window.ResizeObserver){
     view3d.resizeObs = new ResizeObserver(function(){ draw3d(); });
@@ -4050,6 +4302,99 @@ function mulMat3d(a,b){   /* a*b, column-major */
   return m;
 }
 
+/* Diamond marker geometry for collectibles at real positions:
+   an octahedron floating above each placement with a stem line
+   down to it, coloured by type. Size scales with camera distance
+   so markers stay findable framed on a whole level without
+   swamping the object close up; the selected one is bigger.
+   Template collectibles get no marker. Returns triangle vertices
+   first, then line vertices, in one position/colour array. */
+function collectibleMarkerGeometry(placements, camDist, selectedUid){
+  var marked = placements.filter(function(p){
+    return p.collectible && !p.collectible.template;
+  });
+  var pos = [], col = [], triVerts = 0;
+  var baseR = Math.max(0.55, Math.min(5, camDist * 0.016));
+  var stems = [];
+  marked.forEach(function(p){
+    var r = baseR * (p.uid === selectedUid ? 1.7 : 1);
+    var cx = p.position[0], cz = p.position[2];
+    var cy = p.position[1] + 1 + r * 2.2;
+    var top = [cx, cy + r * 1.5, cz], bottom = [cx, cy - r * 1.5, cz];
+    var ring = [[cx + r, cy, cz], [cx, cy, cz + r],
+                [cx - r, cy, cz], [cx, cy, cz - r]];
+    var hex = p.collectible.color;
+    var rgb = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16),
+               parseInt(hex.slice(5, 7), 16)];
+    var push = function(v, alpha){
+      pos.push(v[0], v[1], v[2]);
+      col.push(rgb[0], rgb[1], rgb[2], alpha);
+    };
+    for(var i=0;i<4;i++){
+      var a = ring[i], b = ring[(i + 1) % 4];
+      push(top, 255); push(a, 255); push(b, 255);
+      push(bottom, 255); push(b, 255); push(a, 255);
+      triVerts += 6;
+    }
+    stems.push({from:p.position, to:bottom, rgb:rgb});
+  });
+  var lineVerts = 0;
+  stems.forEach(function(s){
+    pos.push(s.from[0], s.from[1], s.from[2], s.to[0], s.to[1], s.to[2]);
+    col.push(s.rgb[0], s.rgb[1], s.rgb[2], 170,
+             s.rgb[0], s.rgb[1], s.rgb[2], 170);
+    lineVerts += 2;
+  });
+  return {pos:new Float32Array(pos), col:new Uint8Array(col),
+          triVerts:triVerts, lineVerts:lineVerts, count:marked.length};
+}
+
+/* Markers draw last with depth testing off, so they show through
+   walls while hunting. Independent of the Placements toggle (that
+   only hides the placed models); static level view only. */
+function drawCollectibleMarkers3d(){
+  if(!state.collectibles3d || state.modelRec ||
+     !view3d.placementsData || !view3d.markerBufs) return;
+  var geom = collectibleMarkerGeometry(
+    view3d.placementsData.placements, view3d.camera.dist,
+    state.selectedPlacementUid);
+  if(!geom.count) return;
+  var gl = view3d.gl, loc = view3d.loc, bufs = view3d.markerBufs;
+  var n = geom.pos.length / 3, i;
+  var nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  var mat = new Uint8Array(n * 4);
+  for(i=0;i<n;i++){
+    nrm[i*3+1] = 1;
+    mat[i*4] = mat[i*4+1] = mat[i*4+2] = mat[i*4+3] = 255;
+  }
+  var upload = function(buf, data){
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  };
+  upload(bufs.pos, geom.pos);
+  upload(bufs.nrm, nrm);
+  upload(bufs.uv, uv);
+  upload(bufs.col, geom.col);
+  upload(bufs.mat, mat);
+  gl.uniform1f(loc.uUseTex, 0);
+  gl.uniform1f(loc.uUseVC, 1);
+  gl.uniform1f(loc.uWire, 0);
+  gl.uniform1f(loc.uLighting, 0);
+  gl.bindTexture(gl.TEXTURE_2D, view3d.whiteTex);
+  bindAttrib3d(loc.aPos, bufs.pos, 3, gl.FLOAT, false);
+  bindAttrib3d(loc.aNormal, bufs.nrm, 3, gl.FLOAT, false);
+  bindAttrib3d(loc.aUV, bufs.uv, 2, gl.FLOAT, false);
+  bindAttrib3d(loc.aColor, bufs.col, 4, gl.UNSIGNED_BYTE, true);
+  bindAttrib3d(loc.aMat, bufs.mat, 4, gl.UNSIGNED_BYTE, true);
+  gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.drawArrays(gl.TRIANGLES, 0, geom.triVerts);
+  if(geom.lineVerts)
+    gl.drawArrays(gl.LINES, geom.triVerts, geom.lineVerts);
+  gl.depthMask(true);
+  gl.enable(gl.DEPTH_TEST);
+}
+
 function draw3d(){
   if(!view3d || !view3d.scene || state.tab !== "3d") return;
   var gl = view3d.gl, canvas = view3d.canvas, cam = view3d.camera;
@@ -4122,6 +4467,7 @@ function draw3d(){
       gl.drawElements(gl.TRIANGLES, g.indexCount, gl.UNSIGNED_INT, 0);
     }
   });
+  drawCollectibleMarkers3d();
 }
 function bindAttrib3d(loc, buf, size, type, normalized){
   var gl = view3d.gl;
@@ -4265,7 +4611,16 @@ function placementRecordRows(rec){
         return "<dt>Placed objects</dt><dd>" + fmtNum(data.stats.glos) +
           " (" + fmtNum(data.stats.placedModels) + " placed models, " +
           fmtNum(data.stats.withoutModel) + " without a model) — " +
-          "see the 3D tab's static level view</dd>";
+          "see the 3D tab's static level view</dd>" +
+          (data.collectibles.total
+            ? "<dt>Collectibles</dt><dd>" +
+              fmtNum(data.collectibles.total) + " (" +
+              data.collectibles.byType.map(function(t){
+                return esc(t.label.toLowerCase()) + " " + fmtNum(t.total) +
+                  (t.template
+                    ? ", " + fmtNum(t.template) + " template" : "");
+              }).join("; ") + ")</dd>"
+            : "");
       if(data && data.error)
         return "<dt>Placed objects</dt><dd>decode failed: " +
           esc(data.error) + "</dd>";
