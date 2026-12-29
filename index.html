@@ -473,7 +473,7 @@
       <button class="toggle-btn" id="collectiblesToggle" type="button" aria-pressed="true" hidden
         title="Show collectible models — including Scooby Snacks — as part of the level geometry (static level view only; they stay visible even with Placements off)">Collectibles</button>
       <button class="toggle-btn" id="levelAnimToggle" type="button" aria-pressed="true" hidden
-        title="Play the level's own animations in the static level view, like standing in it in-game: animated textures (waterfalls, checkpoint TVs), scrolling/rotating UVs (conveyors, water, fog), placed objects' idle animations, and Scooby Snacks spinning and bobbing. Off: bind pose and original textures. Particle emitters are not decoded yet.">Level animations</button>
+        title="Play the level's own animations in the static level view, like standing in it in-game: animated textures (waterfalls, checkpoint TVs), scrolling/rotating UVs (conveyors, water, fog), placed objects' idle animations, and collectibles and Scooby Snacks spinning and bobbing. Off: bind pose and original textures. Particle emitters are not decoded yet.">Level animations</button>
       <button class="toggle-btn" id="animToggle" type="button" aria-pressed="true" hidden>Animations</button>
       <button class="btn" id="frameBtn" type="button" hidden>Frame all</button>
       <input class="search" id="search" type="search" placeholder="Search…" aria-label="Search">
@@ -503,8 +503,8 @@
       colors. Placed objects, collectibles, and Scooby Snacks render where
       the game puts them; template collectibles aren't rendered.
       <b>Level animations</b> plays animated textures, scrolling UVs, idle
-      placed objects, and spinning snacks — particles aren't decoded yet,
-      and idle picks are by name.
+      placed objects, and spinning collectibles and snacks — particles
+      aren't decoded yet, and idle picks are by name.
     </div>
   </main>
 </div>
@@ -1593,13 +1593,27 @@ function uvMatrixAt(group, t, duration){
    *_stand beats longer variants), else a lone animation that isn't
    an event (break/death/open/attack/… — breakables show bind pose
    in-game until broken), else bind pose (null). Entries are
-   {name, ...}; the chosen entry is returned. */
+   {name, header, ...}; the chosen entry is returned. Two exclusions
+   by path: bat_2's lone "coin" anim is the goldbatcoin cutscene
+   fly-in (3.333 s, root flies to the placed position) — looping it
+   as an idle would replay the insert; and the W3L0 cheese's lone
+   "cheese_scale" (2.333 s grow-in, scale 0.2 → 1.0) is a collect
+   effect, not an idle. Both collectibles' real idle is the
+   APICollectable code spin+bob (see placementCodeSpins). */
 var LEVEL_IDLE_SUFFIXES = ["_stand_base", "_stand", "_idle", "_float",
                            "_loop", "_spin", "_hover", "_fly"];
 var LEVEL_EVENT_ANIM_RE =
   /(break|death|die|open|close|attack|hit|ouch|grab|appear|disappear|spawn|destroy|explode|activate|trigger|collect|pickup|walk|run|jump|fall)/;
 function pickLevelIdleAnim(entries){
   if(!entries || !entries.length) return null;
+  entries = entries.filter(function(e){
+    var path = ((e.header && e.header.path) || "").toLowerCase();
+    return !((e.name.toLowerCase() === "coin" &&
+              (path.indexOf("goldbatcoin") >= 0 ||
+               path.indexOf("cutscene") >= 0)) ||
+             e.name.toLowerCase() === "cheese_scale");
+  });
+  if(!entries.length) return null;
   var i, s, candidates;
   for(s=0;s<LEVEL_IDLE_SUFFIXES.length;s++){
     var suffix = LEVEL_IDLE_SUFFIXES[s];
@@ -1953,6 +1967,8 @@ function placementDisplayName(p){
    collectable* models, whose script is just "battery"). Verified
    across all 42 levels: Unmasked snack_box 128, exploding_snack_box
    16, mubber 115, sdmedalhealth 5, snackmachine 8, coin_costume_* 6,
+   ingredient 64 (the collectible foods — hamburger, cotton candy,
+   lettuce, cheese, …; 23 models across 15 levels, none templates),
    collectable{sheild,mine,freeze,inertia,homing} models 1 each
    (the game's own spelling);
    Scaler crystalgem 50, egg 12, bones 1.
@@ -1973,6 +1989,7 @@ var COLLECTIBLE_TYPES = {
   mubber:             {label:"Mubber",              color:"#4fd8c4"},
   sdmedalhealth:      {label:"SD medal (health)",   color:"#ff7aa8"},
   snackmachine:       {label:"Snack machine",       color:"#c792ff"},
+  ingredient:         {label:"Food ingredient",     color:"#8ee06a"},
   coin_costume:       {label:"Costume coin",        color:"#f5e663"},
   crystalgem:         {label:"Crystal gem",         color:"#6ee7ff"},
   egg:                {label:"Egg",                 color:"#f9e784"},
@@ -3764,6 +3781,15 @@ $("animSpeed").addEventListener("change", function(e){
    - UV matrix anims (class 103 via class-101 descriptors),
    - placed objects looping an idle skeletal anim (class 75 -> 79,
      chosen by pickLevelIdleAnim),
+   - Unmasked APICollectable collectibles spinning/bobbing in code
+     (apicollectable FUNC_MoveStand: 3.0 rad/s around +Y accumulated
+     onto the placed orientation, y = placedY + 0.18 +
+     0.18*sin(4.7124*t), phase 0 for every instance — costume coins,
+     snack boxes, exploding snack boxes, ingredient foods, battery
+     powerups, and mubber on top of its skeletal mubber_stand;
+     sdmedalhealth is skeletal-only and Scaler collectibles are
+     already skeletal,
+     so neither gets a code spin),
    - Scooby Snacks spinning/bobbing in code (FN_SpineCookie:
      basis rotates 5.0 rad/s around Y, bob is 0.18*sin(phase) with
      phase advancing 4.712389 rad/s — constants read from the
@@ -3807,7 +3833,35 @@ function uvAnimOf(rec){
 
 function levelAnimInfo(){
   return {texAnims:new Map(), uvAnims:new Map(), idle:null,
-          dynamic:false};
+          codeSpin:false, dynamic:false};
+}
+
+/* APICollectable code spin+bob constants (see header). */
+var COLLECTIBLE_SPIN_SPEED = 3.0;      /* rad/s around +Y */
+var COLLECTIBLE_BOB_RATE = 4.7124;     /* rad/s (3π/2) */
+var COLLECTIBLE_BOB_HEIGHT = 0.18;     /* base lift and amplitude */
+
+/* Does this placement idle via the apicollectable script's code
+   spin+bob? By script label (coin_costume_*, snack_box,
+   exploding_snack_box, ingredient foods, mubber, battery powerups)
+   or collectible type key (collectable* models). sdmedalhealth
+   (own script, skeletal medalspin), snackmachine, and every
+   Scaler type
+   (crystalgem/egg skeletal, bones static) deliberately excluded —
+   no double animation. Template placements (all mubber today)
+   are filtered by the caller, so they neither render nor count. */
+function placementCodeSpins(p){
+  var script = (p.scriptLabel || "").toLowerCase();
+  if(script.indexOf("coin_costume_") === 0 ||
+     script === "snack_box" || script === "exploding_snack_box" ||
+     script === "ingredient" ||
+     script === "mubber" || script === "battery")
+    return true;
+  var key = p.collectible && p.collectible.key;
+  return key === "coin_costume" || key === "snack_box" ||
+    key === "exploding_snack_box" || key === "ingredient" ||
+    key === "mubber" ||
+    (typeof key === "string" && key.indexOf("collectable") === 0);
 }
 function modelTextureNames(rec){
   var names = new Set();
@@ -3835,6 +3889,7 @@ function resolveLevelAnimations(level, staticRec, placementsData){
     poseCache: new Map(),
     hasAny: false,
     stats: {texAnims:0, uvAnims:0, idleModels:0, snacks:0,
+            collectibleSpins:0,
             deadTex:0, deadUv:0, duplicates:0, errors:0}
   };
   var staticTextures = staticRec ? modelTextureNames(staticRec)
@@ -3883,6 +3938,20 @@ function resolveLevelAnimations(level, staticRec, placementsData){
         plan.stats.idleModels++;
       }
     });
+    /* APICollectable code spin+bob, on top of any skeletal idle
+       (mubber). Counted once per placement with a rendered model;
+       the transform itself is applied in writeLevelAnimSegment. */
+    if(placementCodeSpins(p)){
+      var spins = false;
+      p.models.forEach(function(m){
+        if(!m.rec) return;
+        var info = infoFor(m);
+        info.codeSpin = true;
+        info.dynamic = true;
+        spins = true;
+      });
+      if(spins) plan.stats.collectibleSpins++;
+    }
     /* Texture / UV anims. */
     p.descriptors.forEach(function(d){
       if(d.classId !== 11 && d.classId !== 101) return;
@@ -3963,7 +4032,8 @@ function resolveLevelAnimations(level, staticRec, placementsData){
     plan.stats.snacks = placementsData.snacks.rendered;
   }
   plan.hasAny = plan.stats.texAnims > 0 || plan.stats.uvAnims > 0 ||
-    plan.stats.idleModels > 0 || plan.stats.snacks > 0;
+    plan.stats.idleModels > 0 || plan.stats.snacks > 0 ||
+    plan.stats.collectibleSpins > 0;
   return plan;
 }
 
@@ -4110,10 +4180,17 @@ function posedModelForLevel(plan, geom, idle, t){
 }
 
 /* Write one dynamic segment's posed model-space verts into its
-   scene group at the current level time. Placed instances apply
+   scene group at the current level time t. Placed instances apply
    their placement frame/scale; snacks additionally rotate around
-   world Y and bob (FN_SpineCookie constants, see header). */
-function writeLevelAnimSegment(plan, group, seg, t){
+   world Y and bob (FN_SpineCookie constants, see header), and
+   APICollectable collectibles rotate/bob in code on top of any
+   skeletal idle (FUNC_MoveStand constants, see header: at t=0
+   the angle is 0 and y is placedY + 0.18, rising). The skeletal
+   pose itself is sampled at skeletalT (30 Hz) while the rigid
+   spin/bob uses the exact t. Rotation is Ry(+angle) on the world
+   offset from the placement position — the placed basis with the
+   spin accumulated onto it, as the script does. */
+function writeLevelAnimSegment(plan, group, seg, t, skeletalT){
   var mesh = seg.mesh, ref = mesh.levelAnimRef;
   if(!ref) return;
   var srcPos, srcNrm, frame, scale, rotY = 0, bobY = 0;
@@ -4126,14 +4203,29 @@ function writeLevelAnimSegment(plan, group, seg, t){
     bobY = 0.18 * Math.sin(t * 4.712389);
   } else {
     var info = plan.byModelEntry.get(ref.modelEntry);
-    if(!info || !info.idle) return;
-    var posed = posedModelForLevel(plan, mesh.modelGeom, info.idle, t);
-    var buf = posed.perMesh.get(mesh.sourceMesh);
-    if(!buf) return;
-    srcPos = buf.pos;
-    srcNrm = buf.nrm;
+    if(!info || (!info.idle && !info.codeSpin)) return;
+    var buf = null;
+    if(info.idle){
+      var posed = posedModelForLevel(plan, mesh.modelGeom, info.idle,
+        skeletalT === undefined ? t : skeletalT);
+      buf = posed.perMesh.get(mesh.sourceMesh);
+    }
+    if(buf){
+      srcPos = buf.pos;
+      srcNrm = buf.nrm;
+    } else if(info.codeSpin){
+      /* No skeletal pose for this mesh (or none at all — coins,
+         snack boxes): spin/bob the bind pose. */
+      srcPos = mesh.sourceMesh.pos;
+      srcNrm = levelBindNormals(mesh.sourceMesh);
+    } else return;
     frame = ref.placement;
     scale = ref.modelEntry.scale || [1,1,1];
+    if(info.codeSpin){
+      rotY = t * COLLECTIBLE_SPIN_SPEED;
+      bobY = COLLECTIBLE_BOB_HEIGHT +
+        COLLECTIBLE_BOB_HEIGHT * Math.sin(t * COLLECTIBLE_BOB_RATE);
+    }
   }
   var cosR = Math.cos(rotY), sinR = Math.sin(rotY);
   var invX = scale[0] ? 1/scale[0] : 0;
@@ -4183,7 +4275,9 @@ function writeLevelAnimSegment(plan, group, seg, t){
    need no pose work: draw3d binds the current frame / UV matrix
    every frame. Skeletal idles pose at 30 Hz (their authored rate;
    CPU skinning every placed model is the expensive part) while
-   snack spin/bob — a cheap rigid transform — stays per-frame. */
+   snack and collectible spin/bob — cheap rigid transforms — stay
+   per-frame (a collectible with both reuses the cached 30 Hz
+   skeletal pose between skeletal ticks). */
 var levelAnimLastPoseT = -1;
 function applyLevelAnimPose(force){
   if(!view3d || !view3d.scene || !view3d.levelAnimPlan) return;
@@ -4197,11 +4291,13 @@ function applyLevelAnimPose(force){
     var dirty = false;
     g.segments.forEach(function(seg){
       var ref = seg.mesh.levelAnimRef;
-      if(ref && ref.kind === "snack"){
-        writeLevelAnimSegment(plan, g, seg, t);
+      var info = (ref && ref.kind === "placed")
+        ? plan.byModelEntry.get(ref.modelEntry) : null;
+      if((ref && ref.kind === "snack") || (info && info.codeSpin)){
+        writeLevelAnimSegment(plan, g, seg, t, skeletalT);
         dirty = true;
       } else if(poseSkeletal){
-        writeLevelAnimSegment(plan, g, seg, skeletalT);
+        writeLevelAnimSegment(plan, g, seg, t, skeletalT);
         dirty = true;
       }
     });
@@ -4456,6 +4552,8 @@ function render3d(){
       notes.push("Level animations: " + fmtNum(la.texAnims) +
         " texture · " + fmtNum(la.uvAnims) + " UV · " +
         fmtNum(la.idleModels) + " idle" +
+        (la.collectibleSpins
+          ? " · " + fmtNum(la.collectibleSpins) + " collectibles" : "") +
         (la.snacks ? " · " + fmtNum(la.snacks) + " snacks" : "") +
         ".");
     } else {
@@ -4925,7 +5023,8 @@ function buildScene3d(level, meshes, animatable, levelAnimPlan){
        animated on one model stays still on another, while
        instances sharing one anim resource share the batch (same
        frame/matrix on the shared clock). Meshes whose geometry
-       moves (idle pose, snack spin) batch into dynamic groups so
+       moves (idle pose, snack/collectible spin) batch into dynamic
+       groups so
        only those buffers re-upload per frame. */
     key = (m.collectible ? "c:" : m.placement ? "p:" : "s:") + key;
     var animInfo = levelAnimInfoForMesh(levelAnimPlan, m);
