@@ -1593,10 +1593,12 @@ function uvMatrixAt(group, t, duration){
    *_stand beats longer variants), else a lone animation that isn't
    an event (break/death/open/attack/… — breakables show bind pose
    in-game until broken), else bind pose (null). Entries are
-   {name, header, ...}; the chosen entry is returned. One exclusion
+   {name, header, ...}; the chosen entry is returned. Two exclusions
    by path: bat_2's lone "coin" anim is the goldbatcoin cutscene
    fly-in (3.333 s, root flies to the placed position) — looping it
-   as an idle would replay the insert; the coin's real idle is the
+   as an idle would replay the insert; and the W3L0 cheese's lone
+   "cheese_scale" (2.333 s grow-in, scale 0.2 → 1.0) is a collect
+   effect, not an idle. Both collectibles' real idle is the
    APICollectable code spin+bob (see placementCodeSpins). */
 var LEVEL_IDLE_SUFFIXES = ["_stand_base", "_stand", "_idle", "_float",
                            "_loop", "_spin", "_hover", "_fly"];
@@ -1606,9 +1608,10 @@ function pickLevelIdleAnim(entries){
   if(!entries || !entries.length) return null;
   entries = entries.filter(function(e){
     var path = ((e.header && e.header.path) || "").toLowerCase();
-    return !(e.name.toLowerCase() === "coin" &&
-             (path.indexOf("goldbatcoin") >= 0 ||
-              path.indexOf("cutscene") >= 0));
+    return !((e.name.toLowerCase() === "coin" &&
+              (path.indexOf("goldbatcoin") >= 0 ||
+               path.indexOf("cutscene") >= 0)) ||
+             e.name.toLowerCase() === "cheese_scale");
   });
   if(!entries.length) return null;
   var i, s, candidates;
@@ -1964,6 +1967,8 @@ function placementDisplayName(p){
    collectable* models, whose script is just "battery"). Verified
    across all 42 levels: Unmasked snack_box 128, exploding_snack_box
    16, mubber 115, sdmedalhealth 5, snackmachine 8, coin_costume_* 6,
+   ingredient 64 (the collectible foods — hamburger, cotton candy,
+   lettuce, cheese, …; 23 models across 15 levels, none templates),
    collectable{sheild,mine,freeze,inertia,homing} models 1 each
    (the game's own spelling);
    Scaler crystalgem 50, egg 12, bones 1.
@@ -1984,6 +1989,7 @@ var COLLECTIBLE_TYPES = {
   mubber:             {label:"Mubber",              color:"#4fd8c4"},
   sdmedalhealth:      {label:"SD medal (health)",   color:"#ff7aa8"},
   snackmachine:       {label:"Snack machine",       color:"#c792ff"},
+  ingredient:         {label:"Food ingredient",     color:"#8ee06a"},
   coin_costume:       {label:"Costume coin",        color:"#f5e663"},
   crystalgem:         {label:"Crystal gem",         color:"#6ee7ff"},
   egg:                {label:"Egg",                 color:"#f9e784"},
@@ -3779,9 +3785,10 @@ $("animSpeed").addEventListener("change", function(e){
      (apicollectable FUNC_MoveStand: 3.0 rad/s around +Y accumulated
      onto the placed orientation, y = placedY + 0.18 +
      0.18*sin(4.7124*t), phase 0 for every instance — costume coins,
-     snack boxes, exploding snack boxes, battery powerups, and
-     mubber on top of its skeletal mubber_stand; sdmedalhealth is
-     skeletal-only and Scaler collectibles are already skeletal,
+     snack boxes, exploding snack boxes, ingredient foods, battery
+     powerups, and mubber on top of its skeletal mubber_stand;
+     sdmedalhealth is skeletal-only and Scaler collectibles are
+     already skeletal,
      so neither gets a code spin),
    - Scooby Snacks spinning/bobbing in code (FN_SpineCookie:
      basis rotates 5.0 rad/s around Y, bob is 0.18*sin(phase) with
@@ -3836,9 +3843,10 @@ var COLLECTIBLE_BOB_HEIGHT = 0.18;     /* base lift and amplitude */
 
 /* Does this placement idle via the apicollectable script's code
    spin+bob? By script label (coin_costume_*, snack_box,
-   exploding_snack_box, mubber, battery powerups) or collectible
-   type key (collectable* models). sdmedalhealth (own script,
-   skeletal medalspin), snackmachine, and every Scaler type
+   exploding_snack_box, ingredient foods, mubber, battery powerups)
+   or collectible type key (collectable* models). sdmedalhealth
+   (own script, skeletal medalspin), snackmachine, and every
+   Scaler type
    (crystalgem/egg skeletal, bones static) deliberately excluded —
    no double animation. Template placements (all mubber today)
    are filtered by the caller, so they neither render nor count. */
@@ -3846,11 +3854,13 @@ function placementCodeSpins(p){
   var script = (p.scriptLabel || "").toLowerCase();
   if(script.indexOf("coin_costume_") === 0 ||
      script === "snack_box" || script === "exploding_snack_box" ||
+     script === "ingredient" ||
      script === "mubber" || script === "battery")
     return true;
   var key = p.collectible && p.collectible.key;
   return key === "coin_costume" || key === "snack_box" ||
-    key === "exploding_snack_box" || key === "mubber" ||
+    key === "exploding_snack_box" || key === "ingredient" ||
+    key === "mubber" ||
     (typeof key === "string" && key.indexOf("collectable") === 0);
 }
 function modelTextureNames(rec){
